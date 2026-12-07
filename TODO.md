@@ -2,7 +2,7 @@
 
 - [x] **T39 · Supervisor session 使用模式隔离**（2026-12-07 完成开发与本地自动化验收，未部署）：按 session 模式而非账号分离小C；新增 `is_supervisor_session`（历史全部 `false`），独立授权与自然语言启动入口，不支持订阅、不占正常会议／人员名额、不计入正式业务统计；服务端允许同账号正常 session 与多个 supervisor session 并存，同 owner 同实例同模式重复创建幂等。Supervisor 逻辑集中组织、共享 advisor 引擎，“可选包”仅为低耦合的比喻，不要求独立发行或卸载。客户端本期不更新，保留只能支持一个 session 的现状，多机选会留待未来实际需求。详见 [方案、实施拆分与验收矩阵](docs/plans/SUPERVISOR_SESSION_ISOLATION.md)，含服务端并发、现有客户端兼容与 VC 绑定核查。SS-01～SS-08 全部完成并分别提交；全量 952 项测试（含 integration 46，7 项按环境跳过）通过，ruff／pyright 与运维 JavaScript 语法检查通过。评审发现验收遗漏「改期后重入」「消息会议号与快照目标冲突」两个组合，跟进见 T39.1～T39.5。
 
-- [ ] **T39.1 · 回归：supervisor 会话改期后重入产生重复会话**（2026-12-08 立项）：`store.create_session` 对 supervisor 模式跳过 `find_binding`，改期改变实例键后同 owner 会新建第二个会话，随后两者又被 VC 冲突保护阻止绑定。修法：`find_binding` 支持模式作用域（正常模式规则不变，supervisor 增加 owner 限制），恢复正确复用，不放宽 VC 冲突检查。回归覆盖 running／paused 改期复用、不同 owner 与不同模式互不误复用、复用后的 VC 绑定。
+- [x] **T39.1 · 回归：supervisor 会话改期后重入产生重复会话**（2026-12-08 完成）：`store.create_session` 对 supervisor 模式跳过 `find_binding`，改期改变实例键后同 owner 会新建第二个会话，随后两者又被 VC 冲突保护阻止绑定。修复：`find_binding` 支持模式作用域（正常模式规则不变，supervisor 增加 owner 限制）；复用改期会话时实例键跟随新场次（新键被同作用域未结束会话占用时保留原键），使复用后的会话及同场其他会话仍可绑定 VC，未放宽 VC 冲突检查。回归覆盖 running／paused 改期复用、不同 owner 与不同模式互不误复用、新键被占用、复用后 supervisor 与同场正常会话绑定同一 VC。全量 957 项通过，ruff／pyright 通过。
 
 - [ ] **T39.2 · 回归：bot 快照 target 覆盖消息中的明确会议号**（2026-12-08 立项）：`_intent` 先执行快照 target 再解析会议引用，过期 target 会盖过当前消息的会议号，影响正常 join／subscribe。修法由程序校验：消息有明确会议号时，target 仅在会议号一致时用于进一步定位（同号多场可消歧），不一致按当前消息处理；仅有 session ID 的结束类 target 先查询对应会议号再比较。
 

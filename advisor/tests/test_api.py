@@ -1089,6 +1089,19 @@ class ExplicitSupervisorModeTests(ApiBase):
         self.assertEqual((status, error['error']['code']), (409, 'operation_conflict'))
         self.assertEqual(self.store.list_sessions_all(), [])
 
+    def test_rescheduled_occurrence_reuses_the_supervisor_session(self):
+        self.grant()
+        self.calendar.occurrences = {'123456789': [
+            {'start_ts': 100, 'organizer_open_id': 'ou_O', 'attendees': ['ou_A'],
+             'event_id': 'occurrence-one'}]}
+        first = self.special('before-reschedule')
+        self.calendar.occurrences['123456789'][0]['start_ts'] = 3600
+        moved = self.special('after-reschedule')
+        self.assertEqual(moved['session_id'], first['session_id'])
+        self.assertIs(moved['existing'], True)
+        self.assertEqual(moved['meeting_instance_key'], '123456789|cal_stub/occurrence-one|3600')
+        self.assertEqual(len(self.spy.started), 1)
+
 
 class SessionModeQueryTests(ApiBase):
     def setUp(self):

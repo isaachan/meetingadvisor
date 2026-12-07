@@ -327,20 +327,33 @@ class SessionRepository:
         if changed != 1:
             raise StorageError('unknown adviser session')
 
-    def find_binding(self, meeting_no: str, event_calendar_id: str,
-                     event_id: str) -> dict | None:
-        row = self.connection.execute(
-            "SELECT * FROM sessions WHERE meeting_no=? AND event_calendar_id=? "
-            "AND event_id=? AND is_supervisor_session=0 AND phase IN ('running','paused') "
-            'ORDER BY started_at DESC LIMIT 1',
-            (meeting_no, event_calendar_id, event_id)).fetchone()
-        return dict(row) if row else None
-
     @staticmethod
     def mode_scope(is_supervisor_session=False, owner=None):
         if is_supervisor_session:
             return 'is_supervisor_session=1 AND owner_open_id=?', (owner,)
         return 'is_supervisor_session=0', ()
+
+    def find_binding(self, meeting_no: str, event_calendar_id: str,
+                     event_id: str, *, is_supervisor_session=False,
+                     owner=None) -> dict | None:
+        scope, params = self.mode_scope(is_supervisor_session, owner)
+        row = self.connection.execute(
+            "SELECT * FROM sessions WHERE meeting_no=? AND event_calendar_id=? "
+            "AND event_id=? AND phase IN ('running','paused') AND " + scope
+            + ' ORDER BY started_at DESC LIMIT 1',
+            (meeting_no, event_calendar_id, event_id, *params)).fetchone()
+        return dict(row) if row else None
+
+    def move_instance(self, session_id: str, instance_key: str) -> bool:
+        """Follow a rescheduled occurrence; False when an unfinished session of
+        the same uniqueness scope already holds the new key."""
+        try:
+            self.connection.execute(
+                'UPDATE sessions SET meeting_instance_key=? WHERE session_id=?',
+                (instance_key, session_id))
+        except sqlite3.IntegrityError:
+            return False
+        return True
 
     def find_instance(self, key: str, *, is_supervisor_session=False, owner=None) -> dict | None:
         scope, params = self.mode_scope(is_supervisor_session, owner)

@@ -438,8 +438,11 @@ class SessionStore:
         Returns ``(session, existing)``. Raises StateError('session_claimed' |
         'instance_draining' | 'claim_conflict') per the frozen precedence:
         event-binding match among running/paused sessions first (reschedules
-        keep one instance), then the active instance key, then the single-claim
-        rule. Ended sessions history never blocks a fresh session (v12).
+        keep one instance and the reused session follows the new occurrence),
+        then the active instance key, then the single-claim rule. Ended
+        sessions history never blocks a fresh session (v12). Supervisor
+        sessions apply the binding and instance matches to the requesting
+        owner's own supervisor sessions and skip the claim rule.
         """
         moment = time.time() if now is None else now
         organizer = organizer_open_id or owner_open_id
@@ -458,13 +461,17 @@ class SessionStore:
                     if has_content else None,
                     'description': description, 'documents': documents}
         with self.unit_of_work() as tx:
-            binding_match = (None if is_supervisor_session else tx.sessions.find_binding(
-                meeting_no, event_calendar_id, event_id))
+            binding_match = tx.sessions.find_binding(
+                meeting_no, event_calendar_id, event_id,
+                is_supervisor_session=is_supervisor_session, owner=owner_open_id)
             if binding_match is not None:
                 if binding_match['owner_open_id'] != owner_open_id:
                     raise StateError('session_claimed')
                 value = dict(binding_match)
                 value.pop('stream_token', None)
+                if value['meeting_instance_key'] != key and tx.sessions.move_instance(
+                        value['session_id'], key):
+                    value['meeting_instance_key'] = key
                 record_effect(tx, operation_id, {'session_id':value['session_id']})
                 return value, True
             instance_match = tx.sessions.find_instance(

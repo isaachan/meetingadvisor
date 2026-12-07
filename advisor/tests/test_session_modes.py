@@ -197,3 +197,54 @@ class SessionModeTests(unittest.TestCase):
         special, _ = self.create(owner='B', key='123456789|calendar-B/event-B|100', special=True)
         self.assertTrue(self.store.bind_vc_meeting(normal['session_id'], 'same-real-vc'))
         self.assertTrue(self.store.bind_vc_meeting(special['session_id'], 'same-real-vc'))
+
+    def test_reschedule_reuses_supervisor_session_and_follows_the_new_occurrence(self):
+        first, _ = self.create(special=True)
+        moved, existing = self.create(key='123456789|cal/event|200', special=True)
+        self.assertTrue(existing)
+        self.assertEqual(moved['session_id'], first['session_id'])
+        self.assertEqual(moved['meeting_instance_key'], '123456789|cal/event|200')
+        self.assertEqual(self.store.require_session(first['session_id'])['meeting_instance_key'],
+                         '123456789|cal/event|200')
+        self.assertTrue(self.store.bind_vc_meeting(first['session_id'], 'vc-1'))
+        self.store.apply_observation(first['session_id'], owner_presence='present', now=101)
+        self.store.apply_observation(first['session_id'], owner_presence='left', now=102)
+        paused, existing = self.create(key='123456789|cal/event|300', special=True)
+        self.assertTrue(existing)
+        self.assertEqual((paused['session_id'], paused['phase']), (first['session_id'], 'paused'))
+        self.assertEqual(len(self.store.list_sessions()), 1)
+
+    def test_reschedule_reuse_is_scoped_by_mode_and_owner(self):
+        normal, _ = self.create(owner='A')
+        special, _ = self.create(owner='C', special=True)
+        moved_normal, existing = self.create(owner='A', key='123456789|cal/event|200')
+        self.assertTrue(existing)
+        self.assertEqual(moved_normal['session_id'], normal['session_id'])
+        moved_special, existing = self.create(owner='C', key='123456789|cal/event|200',
+                                              special=True)
+        self.assertTrue(existing)
+        self.assertEqual(moved_special['session_id'], special['session_id'])
+        other_mode, existing = self.create(owner='A', key='123456789|cal/event|200', special=True)
+        self.assertFalse(existing)
+        self.assertTrue(other_mode['is_supervisor_session'])
+        other_owner, existing = self.create(owner='B', special=True)
+        self.assertFalse(existing)
+        with self.assertRaisesRegex(StateError, 'session_claimed'):
+            self.create(owner='B', key='123456789|cal/event|200')
+        self.assertEqual(len(self.store.list_sessions()), 4)
+
+    def test_reused_session_keeps_its_key_while_the_new_occurrence_is_occupied(self):
+        first, _ = self.create(special=True)
+        with self.store.unit_of_work() as tx:
+            tx.sessions.insert(
+                session_id='s-legacy-duplicate', owner_open_id='A', meeting_no='123456789',
+                title='meeting', event_calendar_id='cal', event_id='event',
+                instance_key='123456789|cal/event|200', stream_token='st-legacy',
+                organizer_open_id='A', material_version=None, material_state='disabled',
+                created_ns=100, started_at=100.0, idle_timeout_s=900, vc_meeting_id=None,
+                is_supervisor_session=True)
+        self.store.set_phase('s-legacy-duplicate', 'draining', now=101)
+        reused, existing = self.create(key='123456789|cal/event|200', special=True)
+        self.assertTrue(existing)
+        self.assertEqual(reused['session_id'], first['session_id'])
+        self.assertEqual(reused['meeting_instance_key'], first['meeting_instance_key'])

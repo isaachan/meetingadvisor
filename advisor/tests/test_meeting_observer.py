@@ -231,6 +231,23 @@ class ObserverTests(unittest.TestCase):
         self.assertIsNone(self.tick()['vc_meeting_id'])
         self.assertEqual(budgets, [10.0])
 
+    def test_rescheduled_supervisor_reuse_keeps_coexisting_sessions_bindable(self):
+        def create(start):
+            return self.store.create_session(
+                owner_open_id='ou_C', meeting_no='123456789', title='special',
+                event_calendar_id='cal-C', event_id='evt-C', now=start,
+                instance_key=meeting_instance_key('123456789', 'cal-C', 'evt-C', start),
+                is_supervisor_session=True)
+        first, _ = create(NOW - 1800)
+        _, existing = create(NOW)
+        self.assertTrue(existing)
+        self.api.user_info = {'open_id': 'ou_C', 'user_id': 'ou_C_user'}
+        self.api.participants = [{'id': 'ou_C', 'status': 2}]
+        self.observer.observe(self.store.require_session(first['session_id']))
+        row = self.store.require_session(first['session_id'])
+        self.assertEqual((row['vc_meeting_id'], row['owner_presence']), ('vc-1', 'present'))
+        self.assertTrue(self.store.bind_vc_meeting(self.sid, 'vc-1'))
+
 
 if __name__ == '__main__':
     unittest.main()

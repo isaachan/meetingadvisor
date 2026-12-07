@@ -110,11 +110,11 @@
 
   小A/小C 完成授权后重发入会指令（state 已绑定意图，auth 侧可提示续接）。
 - 拒绝码全集：`authorization_required` / `meeting_not_found` / `meeting_ambiguous` / `not_organizer` / `not_supervisor` / `not_invited` / `not_in_meeting` / `outside_window` / `session_claimed` / `instance_draining` / `claim_conflict`（`instance_ended` 保留兼容、不再产生）。
-- 幂等与并发：同一 owner 对同一实例的 running/paused 会话重试 → 返回既有会话（`existing:true`，不重建、令牌不换）；draining 重试 → `instance_draining`；已 ended 后再发入会（新 message_id/幂等键）→ 新建会话。并发双人抢占同一实例 → 事务级唯一约束，后到者 `session_claimed`；同 key 重放 → 原响应。
+- 幂等与并发：同一 owner 对同一实例的 running/paused 会话重试 → 返回既有会话（`existing:true`，不重建、令牌不换）；同一日历事件改期后再入会 → 复用本人同模式的 running/paused 会话并把实例键更新为新场次（新键已被同作用域未结束会话占用时保留原键）；draining 重试 → `instance_draining`；已 ended 后再发入会（新 message_id/幂等键）→ 新建会话。并发双人抢占同一实例 → 事务级唯一约束，后到者 `session_claimed`；同 key 重放 → 原响应。
 
 ### 2.1 `POST /supervisor/sessions` —— 显式 supervisor 上线（T39）
 
-请求结构与 `/sessions` 相同；服务端先校验 owner 的 enabled 名单，然后复用凭据门、日历邀请／群组证明与时间窗或即时在会证明。普通入会失败不会调用此入口。响应固定 `is_supervisor_session: true`（普通入口为 false），同 owner+实例复用 running/paused，draining 返回 instance_draining，ended 后可新建。正常会话、其他 owner 的 supervisor 会话不占该名额；不写正常 claims，不支持订阅。
+请求结构与 `/sessions` 相同；服务端先校验 owner 的 enabled 名单，然后复用凭据门、日历邀请／群组证明与时间窗或即时在会证明。普通入会失败不会调用此入口。响应固定 `is_supervisor_session: true`（普通入口为 false），同 owner、同实例或同事件绑定（含改期）复用 running/paused，不与其他 owner 或正常会话互相复用，draining 返回 instance_draining，ended 后可新建。正常会话、其他 owner 的 supervisor 会话不占该名额；不写正常 claims，不支持订阅。
 
 `GET /supervisor/sessions?owner_open_id=...` 返回本人未结束 supervisor 会话，与 §3.1 相同结构；撤权后仍可查看。结束复用 §3.3，按 session_id 与 owner 校验，不要求当前仍在名单。
 

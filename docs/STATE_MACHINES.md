@@ -178,6 +178,6 @@
 - Schema v15→v16 增加 `is_supervisor_session INTEGER NOT NULL DEFAULT 0 CHECK (... IN (0,1))`；历史均 false，包括仍运行的历史小C会话。模式只能由通过授权的创建用例写入。
 - normal 的 instance／VC partial unique index 仅覆盖 false；supervisor 分别按 owner+instance、owner+VC 约束。索引覆盖 running/paused/draining，ended 不占位。
 - 日历引用来自各 owner 主日历，跨账号 key 可能不同；VC 绑定按 occurrence 证据及 owner 在会证明消歧，不因同场 supervisor 并存判冲突。无法消歧时 unknown，不能伪造离会／结束。
-- 创建先解析具体 occurrence，不能按 owner+会议号复用跨天旧会话。重试、授权续接和操作指纹保留模式与实例。
+- 创建先解析具体 occurrence，不能按 owner+会议号复用跨天旧会话。同一事件绑定改期后复用本人同模式的 running/paused 会话并跟随新场次（实例键更新；新键被同作用域未结束会话占用时保留原键）。重试、授权续接和操作指纹保留模式与实例。
 - GUI 保留全部本人未结束会话与既有多候选处理；paused/draining 的采集参数为 null；不静默选会或要求客户端升级。
 - 迁移前备份是回滚依据。创建允许并存的数据后，旧代码／旧唯一索引不能直接降级使用；恢复备份会丢失备份后的会话，须在发布安排中明确。

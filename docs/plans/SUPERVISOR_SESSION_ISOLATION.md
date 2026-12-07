@@ -327,3 +327,13 @@ GUI 响应新增模式 boolean，保留全部本人候选和 running／paused／
 | Bot 模型 API、授权续接、重启、订阅及正式统计闭环 | `integrations/test_bot_dialogue.py` |
 
 部署后的真实飞书现场表现及官网下一轮聚合快照，按实际发布流程核对；本次未在 Prod／官网执行部署、启停、数据或配置修改。现有客户端多候选会停止／阻止采集，该已接受的范围限制保持。
+
+## 11. 评审跟进修复记录（T39.1～T39.5）
+
+首轮验收遗漏「改期后重入」与「消息会议号／快照目标冲突」两个组合；模式持久化、占位隔离和按模式统计的结论保留。
+
+### T39.1 改期后重入产生重复会话
+
+- 原因：`create_session` 对 supervisor 模式跳过 `find_binding`，改期改变实例键后同 owner 新建第二个会话，随后两者又被 VC 冲突保护阻止绑定。
+- 修复：`find_binding` 支持模式作用域——正常模式匹配所有 owner 的正常会话（规则不变），supervisor 仅匹配请求者自己的 supervisor 会话。复用改期会话时把实例键更新为新场次（新键被同作用域未结束会话占用时保留原键），使复用后的会话及同场其他会话仍可绑定 VC；未放宽 VC 冲突检查。
+- 回归：running／paused 改期复用并跟随新场次、不同 owner 与不同模式互不误复用、新键被占用时保留原键、复用后 supervisor 与同场正常会话都能绑定同一 VC（`test_session_modes.py`、`test_meeting_observer.py`、`test_api.py`）。
