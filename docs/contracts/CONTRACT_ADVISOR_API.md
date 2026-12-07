@@ -1,3 +1,5 @@
+> **T39 / v2.16（2026-12-07）实施契约**：使用模式取代账号角色决定 session 归属。新增 `POST /supervisor/sessions` 与 `GET /supervisor/sessions?owner_open_id=...`，请求、凭据门和 session 响应沿用 §2／§3，新增 boolean `is_supervisor_session`。普通 `/sessions` 创建及 owner 列表仅正常模式，不再回退 supervisor 授权。专用创建先验 enabled 名单（失败 409 `not_supervisor`），再验证日历邀请或即时在会证明；即使 owner 是组织者也不跳过名单。模式不能由普通请求字段指定。正常实例唯一及人员 claims 保留；supervisor 按 owner+实例独立唯一、不占正常 claims、不支持订阅（409 `subscription_not_supported`）。GUI 返回全部本人会话，多候选沿用现有行为；owner 可查看和结束撤权前会话。响应、通知及 outbox 带模式；统计只含 false，迁移历史全部 false。详细规则与旧条款差异见 [T39 方案](../plans/SUPERVISOR_SESSION_ISOLATION.md)。下文历史版本描述中“小C fallback／单人单会话／VC 全局唯一”由本条取代。
+
 # Advisor 内部 API 契约（bot ↔ advisor）
 
 > **v2.15（2026-12-05）**：幂等键绑定请求指纹（修复 review #1）——advisor 现在的 `idempotency` 记录 `digest([接口/路径参数, 请求体])`；同 `X-Idempotency-Key` 同请求照旧重放，同 key 不同请求改为 409 `operation_conflict`，不再把前一个响应错发。schema v15 新增 `idempotency.fingerprint`（历史行 NULL 时兼容重放）。语义与 §11 `bot_operations` 的 fingerprint 校验对齐。

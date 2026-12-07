@@ -212,11 +212,23 @@ supervisor 专属用例 ───────┘
 - `docs/plans/PUBLIC_STATS.md` 与 TODO T24.2：此前要求包含所有 supervisor 会议；本方案改为按 session 模式过滤，历史全部 `false` 仍保留。
 - `README.md`、`docs/ARCHITECTURE.md`、必要的部署和客户端契约说明。
 
+### 8.1 SS-01 核查结论与落定契约
+
+- 新增 `POST /supervisor/sessions`、`GET /supervisor/sessions?owner_open_id=...`；普通 `POST /sessions` 固定正常模式，`GET /sessions` 只列本人正常会话。结束仍复用带 session_id 的 owner 校验接口，撤权不影响查看和结束。
+- `is_supervisor_session` 以 JSON boolean 返回创建、状态、列表、GUI、outbox 与运维响应；GUI 仍返回全部本人未结束会话，不改变客户端版本门。
+- 新增 `subscription_not_supported`（409）；普通准入失败使用 `not_organizer`，专用入口未授权使用 `not_supervisor`，其他既有错误语义不变。
+- Supervisor 不写正常 claims；两种模式分别使用 partial unique index，VC 索引按正常模式、supervisor owner 作用域约束。所有未结束阶段包括 draining 均保留唯一性。
+- 日历实例键保持原有 occurrence 表达；跨账号主日历键可不同，不能以键不同拒绝共同绑定同一 VC。VC 绑定根据目标场次时间及 owner 在会证明校验；同一 VC 不允许两个正常 session，supervisor 不与正常 session 冲突。
+- 无可靠实例标识的创建先做日历／即时会议解析。精确 instance_key 的正常重复请求可复用；supervisor 请求先验名单再进行复用。
+- Bot 使用独立 `supervisor_join`、`supervisor_status`、`supervisor_end` 意图及持久化操作；普通列表和状态保持正常模式。明确目标的结束接口复用通用生命周期。
+- 专属准入位于 advisor 的 supervisor 使用模式用例模块，不改造通用 `SessionSupervisor` 循环；Bot 的专属路由／展示聚合到本服务模块。admin-site 继续通过 HTTP 契约展示两种模式与管理名单。
+- 本地测试 Python 为 3.14；全部模块（含 harness）、scripts 和 integrations 使用隔离测试进程执行；真实供应商／模型测试沿用仓库显式 opt-in，不对生产环境写入。
+
 ## 9. 实施任务拆分
 
 T39 是总任务，下列步骤实施时按依赖拆成可独立验证的任务；每个代码任务完成后按仓库流程运行所有测试（包括 integration）、评估重构并独立提交。
 
-- [ ] **SS-01 · 契约和核查**：确认实际 schema／查询及现有单 session 客户端兼容行为，落定专属模块／用例边界；更新领域规则和服务端契约，确定错误码，并落实跨账号实例识别、VC 约束、模式内复用、Bot 分流、撤权与客户端多候选限制，不要求客户端改造。
+- [x] **SS-01 · 契约和核查**：确认实际 schema／查询及现有单 session 客户端兼容行为，落定专属模块／用例边界；更新领域规则和服务端契约，确定错误码，并落实跨账号实例识别、VC 约束、模式内复用、Bot 分流、撤权与客户端多候选限制，不要求客户端改造。
 - [ ] **SS-02 · 持久化隔离**：模式字段及历史迁移，正常实例唯一索引、supervisor owner+instance 唯一索引和 claims 作用域；并发与迁移验证。
 - [ ] **SS-03 · 专属用例聚合**：移除正常建会的 supervisor fallback，建立独立授权及创建用例；聚合名单管理和准入逻辑，不引入独立发行包要求。
 - [ ] **SS-04 · 查询与订阅边界**：正常列表、订阅发现、占位校验、模式内复用、VC 绑定与观测；禁止 supervisor 订阅，全量引擎恢复不漏会话。
