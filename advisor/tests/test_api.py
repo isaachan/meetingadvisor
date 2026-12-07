@@ -761,11 +761,11 @@ class PublicStatsTests(ApiBase):
     START = 1_700_000_000.0
 
     def create(self, *, owner='ou_A', meeting_no='111111111', event_id='evt_stats',
-               start=None):
+               start=None, special=False):
         session, _ = self.store.create_session(
             owner_open_id=owner, meeting_no=meeting_no, title='统计测试',
             event_calendar_id='cal_stats', event_id=event_id,
-            now=self.START if start is None else start)
+            now=self.START if start is None else start, is_supervisor_session=special)
         return session['session_id']
 
     def finish(self, session_id, *, start=None, duration=3600, audio=True):
@@ -839,6 +839,32 @@ class PublicStatsTests(ApiBase):
         _, body = self.get('/public-stats')
         self.assertEqual((body['meetings'], body['minutes'], body['suggestions']),
                          (0, 0, 0))
+
+    def test_mode_filter_excludes_all_special_metrics_independent_of_account_grants(self):
+        normal = self.create()
+        special = self.create(special=True)
+        special_other = self.create(owner='ou_C', meeting_no='333333333',
+                                    event_id='special-other', special=True)
+        self.reply(normal, 'normal-answer')
+        self.reply(special, 'special-answer')
+        self.reply(special_other, 'special-other-answer')
+        self.finish(normal, duration=3600)
+        self.finish(special, duration=7200)
+        self.finish(special_other, duration=600)
+        before = self.get('/public-stats')[1]
+        self.assertEqual((before['meetings'], before['minutes'], before['suggestions']), (1, 60, 1))
+        for enabled in (True, False):
+            self.store.put_supervisor_grant('ou_A', open_id='ou_A', enabled=enabled)
+            after = self.get('/public-stats')[1]
+            for field in ('meetings', 'minutes', 'suggestions'):
+                self.assertEqual(after[field], before[field])
+
+    def test_only_special_sessions_produce_zero_formal_counters(self):
+        special = self.create(special=True)
+        self.reply(special, 'special-answer')
+        self.finish(special)
+        stats = self.get('/public-stats')[1]
+        self.assertEqual((stats['meetings'], stats['minutes'], stats['suggestions']), (0, 0, 0))
 
 
 class SubscriptionApiTests(ApiBase):

@@ -558,8 +558,8 @@ class SessionStore:
         Accepted audio is proven by a post-start ``last_audio_at`` or, for
         sessions migrated before that clock existed, by a source ACK with a
         positive sequence. The source check keeps historical meetings counted
-        without treating a connected-but-silent recorder as audio. Supervisor
-        accounts are included: they also represent real meetings.
+        without treating a connected-but-silent recorder as audio. Only normal
+        usage mode qualifies; current account grants never change history.
         """
         try:
             row = self._db.execute(
@@ -568,6 +568,7 @@ class SessionStore:
                               s.started_at, s.ended_ns
                        FROM sessions AS s
                        WHERE s.phase='ended' AND s.ended_ns IS NOT NULL
+                         AND s.is_supervisor_session=0
                          AND (s.last_audio_at > s.started_at OR EXISTS (
                              SELECT 1 FROM sources AS src
                              WHERE src.session_id=s.session_id

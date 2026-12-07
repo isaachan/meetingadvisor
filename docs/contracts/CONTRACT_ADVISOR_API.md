@@ -50,7 +50,7 @@
 | `not_found` | 会话/订阅请求不存在；或订阅目标会议未命中 | 回用户"未找到该会议或会议已结束" |
 | `authorization_required` | 组织者凭据缺失/失效。飞书变体附 `authorize_url`；NSDP 变体（v1.1）附 `provider:"nsdp"` + `submit_url`（一次性提交链接，见 CONTRACT_AUTH §8）。即时会议兜底时若旧 token 缺 VC scope，intent 为 `instant:<会议号>` | 把授权链接/提交链接转发给小A（NSDP 变体用 NSDP 话术） |
 | `meeting_not_found` | 日历中无此会议，或该会议号无可解析场次（循环系列已结束/该场被删除）；即时会议兜底也未找到调用者正在参加的同号 VC 会议 | 告知原因，并提示即时会议需先进入会议再发送「入会 会议号」 |
-| `not_organizer` | 小A 非该日历事件组织者；即时会议中既非 VC 主持人，也不在 supervisor 名单 | 告知原因 |
+| `not_organizer` | 正常模式下调用者非日历组织者／即时会议主持人 | 告知原因 |
 | `not_in_meeting`（v2.12） | 即时会议中调用者是合资格 supervisor，但当前不在该 VC 会议中 | 告知“即时会议需要先进入会议，再开启会参谋” |
 | `outside_window` | 当前不在会议时间窗内；若即时会议兜底也未能证明会议进行中，保留此码 | 告知原因 |
 | `auth_unavailable` | 飞书/凭据服务不可达（fail-closed） | 提示稍后重试 |
@@ -59,11 +59,12 @@
 | `session_paused` | 会话 paused（owner 离会）暂停辅助中；仅 ingest 面使用（CONTRACT_RECORDER_STREAM v1.1），API 面以 `phase` 字段表达 | 告知原因（暂停中，owner 回会后恢复） |
 | `not_owner` | 操作者不是该会话/订阅的 owner | 回答"只有会话 owner 可以…" |
 | `meeting_ambiguous`（v2） | 同会议号有多个**独立**场次同时覆盖当前时间窗（循环系列已按 occurrence 归并解析，同系列 master+例外场不算多场次），无法消歧；即时会议兜底时同号存在多个进行中的 VC 会议 | 请用户稍后在目标场次时间窗内重试 |
+| `subscription_not_supported`（T39） | 目标是 supervisor session，不支持订阅 | 引导订阅正常会议 |
 | `session_claimed`（v2） | 该实例已有**他人**的非 ended 会话（先到先得，归属不可转移） | 告知"该会议已由他人启动会参谋" |
 | `instance_draining`（v2.11） | 该实例的会话正在 draining，尚不可重开 | 告知"该场会议正在结束中，请稍后再试" |
 | `instance_ended`（v2，v2.11 起不再产生） | 历史错误码：该实例已有 ended 会话不可复建；现保留仅兼容旧消费端 | 新部署不应出现；如出现按"可重新入会"话术处理 |
 | `claim_conflict`（v2） | 申请人在其他非 ended 会话已有归属（owner 或订阅，requested 也算占位）；或 owner 申请订阅自己的会话。错误体可附 `conflicting_title`（当前占用会议标题；无占用则为 null） | 带会议名称提示先结束/退出；无标题时使用通用提示 |
-| `not_supervisor`（v2） | 既非该日历事件组织者，也不在 supervisor（小C）名单 | 告知"仅组织者或管理员授权的参会者可启动" |
+| `not_supervisor`（v2） | 专用 supervisor 创建入口未通过 enabled 名单授权 | 告知"仅组织者或管理员授权的参会者可启动" |
 | `not_invited`（v2） | 名单内小C 但不在该场日历邀请名单（也非组织者）；即时会议请使用 `not_in_meeting` | 告知原因 |
 | `identity_unresolved`（v2） | supervisor 名单配置时身份无法唯一解析（§9.4） | 面向 admin 显示，不转发用户 |
 | `invalid_state` | 状态机非法迁移（含对 `expired` 行审批、终态订阅行 decide 等） | 按 §6.6 对应话术回复 |
@@ -94,8 +95,8 @@
 即时会议的 `meeting_kind` 为 `instant`，`title` 取 VC 会议主题（缺失时 `即时会议`），`meeting_instance_key` 形如 `123456789|adhoc/<vc_meeting_id>|1762801200`，`recorder_command_args.event` 为 `adhoc/<vc_meeting_id>`；不读取日历描述/文档，材料为空。
 
 - 即时会议兜底（v2.12）：仅当日历解析返回 `meeting_not_found` / `outside_window` 时触发；advisor 用 owner 的 user token 调 `GET /open-apis/vc/v1/bots/user_active_meeting` 找本人正在参加的同号会议，再调 `GET /open-apis/vc/v1/meetings/{meeting_id}?with_participants=true` 确认 `status=2`（进行中）。所需 scope 为 `vc:meeting.meetingevent:read`；旧 token 无此 scope → `authorization_required`（intent=`instant:<会议号>`），其余 VC 查询失败 fail-closed；VC 未证明“进行中 + 本人在会”时保留原日历错误（通常是 `outside_window`）。
-- 即时会议准入（v2.12）：VC 主持人（`host_user.id` 或 active participant `is_host`）命中即 owner；否则须为 admin 名单内 enabled supervisor **且本人当前在该会议 active participant 列表（status=2）**，否则 `not_organizer` / `not_in_meeting`。co-host 不单独放行。即时会议无日历邀请名单、无时间窗，材料为空。
-- 语义（v2 准入链，顺序固定）：凭据门（同 v1.6）→ 解析目标 occurrence（按 `meeting_no` 匹配并展开循环系列，见下条；0 个可解析场次 → `meeting_not_found`，多个独立场次覆盖当前窗 → `meeting_ambiguous`；以上 miss 可按上条走即时会议兜底）→ 时间窗（±30min，`outside_window`；即时会议跳过）→ 准入（组织者/主持人身份命中走 A 路径；否则须在 supervisor 名单且命中该场邀请名单或本人组织者，见 §9.3；即时会议按上条；失败 → `not_organizer` / `not_supervisor` / `not_invited` / `not_in_meeting`）→ 实例与占位唯一（STATE_MACHINES §0/§1.4：非 ended 同事件绑定会话 → 本人幂等 `existing:true` / 他人 `session_claimed`；同 instance key 正在 draining → `instance_draining`；ended 历史不阻塞，继续建新会话；本人已有其他非 ended 归属 → `claim_conflict`）→ 建会（phase=`running`，写 controller claim，材料 = 日历事件描述；即时会议材料为空）→ 铸流令牌 → 监督器启动。命令文本由 bot 按模板渲染（附录见 CONTRACT_RECORDER_STREAM）；**响应中不得含任何用户凭据**。
+- 即时会议准入（T39）：普通 `/sessions` 仅 VC 主持人；专用 supervisor 路径必须名单 enabled 且本人在 active participant 列表（status=2），即使本人是主持人仍需名单。其余即时会议解析、scope 与凭据规则不变。
+- 正常准入链（T39）：凭据门 → 解析具体 occurrence／既有即时会议兜底 → 组织者／主持人资格 → 正常实例与人员占位 → 创建 false 模式、写 controller claim → 铸流令牌并启动通用引擎。无 supervisor fallback；普通请求附带模式字段不能放宽准入。缺少可靠实例标识时先解析当前场次再决定复用。
 - 循环日程解析（v2.4，2026-11-18 小A daily 会 bug）：飞书 events 列表 API 返回系列 master（`<uid>_0`，start/end=**第一场**）与例外场（`<uid>_<original_time>`，`is_exception`/`recurring_event_id`），不展开场次且不限查询窗（anchor 语义）。advisor 本地展开 RRULE 子集（FREQ=DAILY/WEEKLY/MONTHLY/YEARLY + INTERVAL/COUNT/UNTIL/BYDAY(周)/BYMONTHDAY(月)），同系列条目归并：例外场按原槽位覆盖、取消的例外场=删除该场；"此日程及后续"拆分出的同号系列各自展开。绑定 occurrence 实例 id `<uid>_<start>`（对齐 legacy 方案 B materials.py 的实例规则）——同系列每场各占独立 `meeting_instance_key`，与 STATE_MACHINES §0 每场一会对齐。不支持的 RRULE（如 `FREQ=MONTHLY;BYDAY=2TU`）回退按第一场绑定（修复前行为）。
 - 小C 邀请名单数据源（v2.5，2026-11-18 supervisor 误报 not_invited bug）：events 列表 API **不返回** `attendees[]`；准入需命中邀请名单（非组织者）时，advisor 按绑定场次实例 id 调用 attendees 专用接口拉取真实名单（removed 与非 user 类型不参与匹配），组织者路径不发起该调用；拉取失败 fail-closed 为 `auth_unavailable`。
 - 邀请名单含受邀群组成员（v2.6，2026-11-19 小C 群邀误报 not_invited bug）：attendees 名单中的 chat（群组）类型参与人（`attendee_id=chat_*`）同样构成邀请证明。user 直接命中失败且存在 chat 参与人时，advisor 以调用者本人 token 按场分页拉取 chat_members（≤20 页×100，removed 成员剔除，user_id/open_id/union_id 多键匹配）——该接口仅对**在群内**的调用者开放，恰与"受邀群组成员"场景自洽。飞书侧确定性拒绝（不在群内/参与人列表不可见，如 194001/194000）= 该群不构成证明、继续其余群；传输/认证故障与页数截断 fail-closed 为 `auth_unavailable`（截断只可能漏掉真命中）。组织者路径与 user 直接命中路径不发起该调用。
@@ -111,6 +112,14 @@
 - 拒绝码全集：`authorization_required` / `meeting_not_found` / `meeting_ambiguous` / `not_organizer` / `not_supervisor` / `not_invited` / `not_in_meeting` / `outside_window` / `session_claimed` / `instance_draining` / `claim_conflict`（`instance_ended` 保留兼容、不再产生）。
 - 幂等与并发：同一 owner 对同一实例的 running/paused 会话重试 → 返回既有会话（`existing:true`，不重建、令牌不换）；draining 重试 → `instance_draining`；已 ended 后再发入会（新 message_id/幂等键）→ 新建会话。并发双人抢占同一实例 → 事务级唯一约束，后到者 `session_claimed`；同 key 重放 → 原响应。
 
+### 2.1 `POST /supervisor/sessions` —— 显式 supervisor 上线（T39）
+
+请求结构与 `/sessions` 相同；服务端先校验 owner 的 enabled 名单，然后复用凭据门、日历邀请／群组证明与时间窗或即时在会证明。普通入会失败不会调用此入口。响应固定 `is_supervisor_session: true`（普通入口为 false），同 owner+实例复用 running/paused，draining 返回 instance_draining，ended 后可新建。正常会话、其他 owner 的 supervisor 会话不占该名额；不写正常 claims，不支持订阅。
+
+`GET /supervisor/sessions?owner_open_id=...` 返回本人未结束 supervisor 会话，与 §3.1 相同结构；撤权后仍可查看。结束复用 §3.3，按 session_id 与 owner 校验，不要求当前仍在名单。
+
+模式是服务端创建路径决定的 boolean，不是账号属性。创建、状态、列表、GUI、运维、outbox 及生命周期事件均携带 `is_supervisor_session`。Bot 专用动作 supervisor_join／supervisor_end 在持久化指纹中与普通动作分离；技术幂等重放保留原模式，不能用同 key 更换动作。
+
 ## 3. 会话查询与结束
 
 ### 3.0 `GET /meetings?owner_open_id=ou_A` —— `会议列表` 指令的数据源（T1）
@@ -125,7 +134,9 @@
 - 凭据缺失/失效 → 409 `authorization_required`（附 `authorize_url`，intent=`list:meetings`），与入会同门。
 - 只读，不建会话、不进模型上下文。
 
-### 3.1 `GET /sessions?owner_open_id=ou_A` —— `状态` 指令的数据源
+### 3.1 `GET /sessions?owner_open_id=ou_A` —— 正常模式 `状态` 数据源
+
+只返回本人正常模式的未结束会话；supervisor 使用 §2.1 独立查询。
 
 ```json
 {"sessions": [{"session_id": "s-3f9c", "meeting_no": "123456789", "title": "周会",
@@ -138,7 +149,7 @@
 ### 3.2 `GET /sessions/{id}/status?owner_open_id=ou_A`
 
 ```json
-{"session_id": "s-3f9c", "phase": "recording", "started_at": "…",
+{"session_id": "s-3f9c", "phase": "running", "started_at": "…",
  "sources": [{"source": "loopback", "connected": true, "acked_sequence": 5183, "drained": false},
              {"source": "mic", "connected": false, "acked_sequence": 0, "drained": false}],
  "model": {"pending_jobs": 1, "inflight_jobs": 1, "decisions": 12},
@@ -157,6 +168,8 @@
 ## 4. 订阅申请（S3.1–S3.2）
 
 ### 4.1 `POST /subscription-requests`
+
+目标解析仅限正常模式；显式 supervisor session_id 返回 409 `subscription_not_supported`，不产生 claim、审批卡片或投递。
 
 ```json
 {"subscriber_open_id": "ou_B", "meeting_no": "123456789"}
@@ -323,12 +336,14 @@ v1 中「revoked 终态再申请 → 409」作废（已定 2026-11-16）；旧 `
 
 ### 8.3 `GET /gui/sessions` —— 活跃会话发现（Bearer）
 
+T39：返回全部本人未结束会话，包含两种模式；新增 boolean `is_supervisor_session`。现有单 session 客户端多候选时可能无法采集，不静默优先正常会话，不变更版本门或要求升级。
+
 请求头 `Authorization: Bearer dt-…` → 200：
 
 ```json
 {"user": {"open_id": "ou_A", "name": "Kai Han", "email": "kai.han@nio.com"},
  "sessions": [{"session_id": "s-3f9c", "meeting_no": "123456789", "title": "周会",
-   "phase": "recording", "started_at": "…",
+   "phase": "running", "started_at": "…",
    "recorder_command_args": {"session": "s-3f9c", "event": "cal_x/evt_y",
      "url": "ws://server:8400/ingest", "token": "st-xxx", "mic": false}}]}
 ```
@@ -372,10 +387,12 @@ v1 中「revoked 终态再申请 → 409」作废（已定 2026-11-16）；旧 `
 
 ### 9.1 `GET /admin/sessions` —— 全量会话列表（含 ended 与身份/订阅）
 
+返回两种模式全部历史，含 boolean `is_supervisor_session`；运维界面按模式筛选，不复用正式业务过滤。
+
 ```json
 {"sessions": [{"session_id": "s-3f9c", "owner_open_id": "ou_A", "owner_name": "Kai Han",
   "owner_email": "kai.han@nio.com", "meeting_no": "123456789", "title": "周会",
-  "phase": "recording", "started_at": 1762800000.0, "ended_at": null, "nsdp_hold": false,
+  "phase": "running", "started_at": 1762800000.0, "ended_at": null, "nsdp_hold": false,
   "subscriptions": [{"request_no": 7, "subscriber_open_id": "ou_B", "state": "approved",
     "subscriber_name": "Bob Li", "subscriber_email": "bob@nio.com"}]}]}
 ```
@@ -400,7 +417,7 @@ v1 中「revoked 终态再申请 → 409」作废（已定 2026-11-16）；旧 `
 - 返回全部名单行（含禁用与未解析项：`open_id` 为 `null` 即未解析/多解，不参与准入）。
 - 名单是**会话 owner 权限面**：admin-site 维持 localhost-only/受信网络边界（REQUIREMENTS 非目标：公网匿名访问）；部署面扩大前必须先加认证。
 
-### 9.4 `PUT /admin/supervisors` —— 配置/启停（v2 新增）
+### 9.4 `POST /admin/supervisors` —— 配置/启停（v2 新增）
 
 ```json
 {"login_name": "kai.han", "enabled": true}
@@ -506,6 +523,8 @@ Bot 独立直连模型，不走 inference gateway。以下内部 API 与既有�
 schema 14 迁移说明和 Bot 私有 context／卡片数据保留规则见 [BOT_DIALOGUE.md](../plans/BOT_DIALOGUE.md)。
 
 ## 12. 官网公开统计（v2.14，2026-12-04）
+
+T39：原有 ended／真实音频条件不变，只增加 `is_supervisor_session=false` 条件；历史全部 false，名单增删不改变统计。
 
 `GET /public-stats` 供官网服务器拉取，不接收参数、无需幂等键。应用层不做身份校验；生产 nginx 仅 `allow 10.114.64.190; deny all;`，其余来源 403。响应：
 

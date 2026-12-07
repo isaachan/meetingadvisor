@@ -21,7 +21,7 @@
 - 会议场次：`phase='ended'`、`ended_ns IS NOT NULL`，并有实际音频证据：`last_audio_at > started_at`，或历史迁移前无可信音频时钟时 `sources.acked_sequence > 0`。按 `meeting_instance_key` 去重；同场重开的多个会话只算一场；连接过但未确认音频的静默会话不算。
 - 累计辅助时长：每个合格会话 `ended_ns/1e9 - started_at` 之和，单场上限 12 小时，最后向下取整为分钟。
 - 提出建议：合格会话中 `outbox.kind='reply' AND outbox.channel='local'` 的 `COUNT(DISTINCT answer_uuid)`；按建议生成计数，不按收件人 IM 投递计数。
-- 不排除 supervisor 账号：当前生产使用主要来自 supervisor，排除后会把真实会议全部隐藏。所有有音频的已结束会话都计入。
+- T39 起只计 `is_supervisor_session=false`；不按账号当前是否在 supervisor 名单过滤。历史全部迁移为 false（包括过去小C会议），保留原有统计；新专用入口创建的 true 会话排除。
 - 历史数据迁移把旧会话的 `last_audio_at` 回填为 `started_at`，所以旧会话改看 `sources.acked_sequence > 0`：有音频 ACK 的历史会议仍计入；从未连接采集源或从未确认音频的旧会话不计入。
 
 ## 部署与验收
@@ -44,3 +44,7 @@
 - 回滚官网展示：停止 `meetingadvisor-public-stats.timer`，页面保留最后一份快照；需要立即隐藏时删除 `stats.json`，页面回到 `—`。
 - 回滚接口：从生产 nginx 配置移除 `/public-stats` location 并 reload。
 - 接口只返回四个聚合值和时间戳；不返回 owner、会议号、标题、建议内容或原始音频信息。
+
+## T39 统计口径切换
+
+接口 schema 和官网拉取协议保持不变。新查询每次从数据库重算，按既有 timer 的下一轮拉取更新聚合快照；失败保留旧快照的语义不变。验收核对正常 ended 且有音频的明细与聚合，true 的会议、时长和 local 建议均不得计入。此仓库任务不在 Prod 或官网运行写入式部署、timer 手工触发或快照修改；上线后的快照刷新须在实际发布流程核对。

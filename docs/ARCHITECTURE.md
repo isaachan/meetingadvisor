@@ -160,3 +160,7 @@ recording ──结束指令/采集空闲超时──► draining ──输入/�
 - **C1 单用户上云**：bot 收"入会"指令 → OAuth（真链接或桩）→ 建会 → 命令下发 → recorder 推流 → 字幕 → gateway（假模型）→ 决策 → IM 回小A；S1–S3 端到端（含假飞书桩）。
 - **C2 多租户**：按用户隔离、配额、订阅并发；真实 GLM 与真实飞书联调。
 - **C3 收尾**：部署/监控/保留策略、旧仓库资产归档核对、真实会议验收取证。
+
+## T39：使用模式与通用引擎
+
+正常会议用例与 advisor.supervisor_mode 的专用准入／名单用例均调用共享创建流程，持久化 is_supervisor_session 后复用 SessionSupervisor、STT、推理、owner 凭据、outbox 和生命周期。正常查询、订阅及正式统计在各自统一边界只读 false；恢复、音频与运维全量查询保留全部模式。Bot 的专属选会和展示位于 bot.supervisor_mode，跨服务仍只经 HTTP 契约。该聚合不引入可卸载插件或独立发行包。GUI API 保留全部本人候选，客户端不改造。

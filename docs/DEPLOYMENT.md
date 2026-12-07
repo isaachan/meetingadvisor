@@ -166,3 +166,7 @@ scripts/prod-down.sh --drain --timeout 600
 - 首次上线顺序：① scp 二进制、补 `prod.env`、`scripts/logs-up.sh`（现有纯文本日志立即可检索，应用不用重启）；② 按 §7.2 发布应用（JSON 日志、`/logs/` 反代、运维台「下载日志」按钮）。
 - 运维台新增「下载日志」：按会话打包全部服务日志 + transcript/timings + 时间窗内 warning/error 上下文（`?window=1` 带全部上下文）。
 - `/logs/` 页面的使用方法见 [OpenObserve 使用手册](plans/OPENOBSERVE_GUIDE.md)。
+
+## T39 / schema v16 兼容与回滚说明
+
+本仓库对 Prod 和官网只读，本次实现不执行远端部署、重启或快照修改。实际发布安排须保留升级前一致性数据库备份，先升级 advisor 再启用新 Bot／运维入口；旧 Bot 的 join 按正常模式执行，不猜测为 supervisor。迁移历史全部 false，已有正常 claims 保留；新 supervisor 不占正常 claims。允许并存的数据产生后，旧服务／全局唯一索引不能直接理解新数据，不支持直接降级；回滚依赖升级前备份及对备份后数据的处理决定。官网按既有周期从新聚合接口刷新，无需更改快照协议。客户端版本门保持原值，不要求客户端发布。

@@ -6,13 +6,15 @@
 >
 > **v2.2（2026-11-29）**：支持无日历事件的即时会议。实例键使用 `"{meeting_no}|adhoc/{vc_meeting_id}|{vc_start_unix}"`，以 VC 会议 ID 锚定；owner 为 VC 主持人（`host_user`/`is_host`），或 admin 名单 enabled 且**当前在该会议中**的 supervisor。即时会议无日历时间窗，会议起止与 owner 在会状态由 VC 观测驱动，观测不可用时仍由 900 秒无音频兜底。
 
+> **v2.3（2026-12-07，T39 / schema v16）**：正常与 supervisor 使用模式分离。历史全部 false；supervisor 按 owner+实例独立唯一、不写正常 claims、不支持订阅，正式统计仅 false。生命周期与恢复覆盖两种模式，名单撤权不主动停止已有会话。
+
 ## 0. 术语与全局不变量
 
 - **会议实例（meeting instance）**：一场具体会议。日历会议 = 会议号 + 权威日历 occurrence，`meeting_instance_key = "{meeting_no}|{event_calendar_id}/{event_id}|{occurrence_start_unix}"`，各段全部取自**同一权威 occurrence**（经 owner 用户 OAuth 读到的日历事件实例）；`occurrence_start_unix` 为该场次固定排期开始时刻，同号跨天、同日两场、跨时区均产生不同 key。**即时会议（无日历事件）** = 会议号 + VC 会议 ID，`meeting_instance_key = "{meeting_no}|adhoc/{vc_meeting_id}|{vc_start_unix}"`，event 绑定为 `adhoc/<vc_meeting_id>`。
-- **每实例至多 1 个未结束 session**；draining 期间不可重开；`ended` 后可在本场日历时间窗内重新入会（即时会议在 VC 会议仍进行期间重开），新建立一个独立 session（§1.4），旧 ended 行作为历史保留。
+- **每实例至多 1 个未结束正常 session**；supervisor 按 owner+实例各自唯一，可与正常会话及其他 owner 并存；draining 期间不可重开；`ended` 后可在本场日历时间窗内重新入会（即时会议在 VC 会议仍进行期间重开），新建立一个独立 session（§1.4），旧 ended 行作为历史保留。
 - **`ended` 是单个 session 的终态，不是实例的终态**（v2.1）：无音频 900 秒使当前 session 结束，但实例可重开；重开不继承旧订阅与材料。
-- **session owner**：合资格小A（日历会议的 occurrence 组织者，或即时会议的 VC 主持人）或合资格小C（admin 名单 enabled + 该场日历邀请名单命中——直接受邀或为受邀群组成员（CONTRACT_ADVISOR_API v2.6）——或本人组织者；即时会议则为名单 enabled 且当前在会），先到先得、创建后固定不变。日历组织者不是 owner 时，对该 session 无任何权限（不能接管、不能订阅、其离会不影响 phase）。
-- **单人单占位（SessionClaim）**：任一用户在**非 ended** 会话上至多 1 条 active claim（kind=controller 或 subscriber）；订阅 `requested` 即占位。denied / subscriber_cancelled / expired / owner_revoked / ended 释放；paused / draining 不释放。
+- **session owner**：正常模式为组织者／主持人；supervisor 模式为明确选择该模式且通过名单及邀请／在会准入的调用者。模式与 owner 创建后不变；正常建会失败不回退 supervisor。每个 owner 的观测、凭据、回答仅作用于本 session。
+- **单人单占位（SessionClaim）**：任一用户在**非 ended 正常**会话上至多 1 条 active claim（kind=controller 或 subscriber）；订阅 `requested` 即占位；supervisor 不写该 claims。denied / subscriber_cancelled / expired / owner_revoked / ended 释放；paused / draining 不释放。
 - **所有时限为配置项**（§5），除无音频 **900 秒**为业务定值外，其余默认值为工程初始值，不构成业务定值。
 - `uncertain` 不伪装已送达；`sent` 不可撤回；迟到结果不复活任何终态。
 
@@ -58,7 +60,7 @@
 
 - 触发：同实例最近一次 session 已 `ended`，owner 再次 `POST /sessions`，且仍满足准入链与日历时间窗（`start-30min ~ end+30min`；即时会议无时间窗，要求 VC 会议仍在进行）。
 - 语义：**不迁移、不复活**旧 ended 行；新建 session（新 `session_id`、流令牌、controller claim、outbox、材料、`idle_timeout_at` 重新起算）。旧转录/回答/订阅历史只读保留。
-- 唯一性：`meeting_instance_key` 与 `vc_meeting_id` 的唯一索引只覆盖 `running/paused/draining`（schema v12）；同一实例允许多条 ended 历史行，但任意时刻至多 1 个未结束 session。
+- 唯一性：`meeting_instance_key` 与 `vc_meeting_id` 的唯一索引只覆盖 `running/paused/draining`（schema v12）；同一实例允许多条 ended 历史行，但正常模式任意时刻至多 1 个未结束 session，supervisor 以 owner+实例独立约束。
 - draining：同实例存在 draining session 时，`POST /sessions` 返回 `409 instance_draining`（提示稍后再试），不解锁重开。
 - 订阅/材料不继承：旧 approved 订阅随旧 session ended 关闭；新 session 需重新申请订阅，材料从日历事件描述重建。
 - 观察者：新 session 可重新绑定同一 `vc_meeting_id`（旧 ended 行不再占用唯一索引），在会/离会/会议结束感知照常工作。
@@ -71,6 +73,8 @@
 4. 回答有效期（§5 `reply_validity_s`）在 running/paused 期间同样生效：过期且未开始发送 → `cancelled`，不因 bot 长期离线无限堆积。
 
 ## 3. 订阅状态机
+
+仅正常模式支持订阅；supervisor ID 无论经 API 或 store 调用均拒绝，正常订阅发现排除 supervisor。
 
 状态集：`requested` / `approved` / `denied` / `expired` / `subscriber_cancelled` / `owner_revoked`（历史行可含旧值 `revoked`，只读兼容）。**全部终态不逆向**；重新申请一律**新行新 request_no**，不复活旧行。
 
@@ -168,3 +172,12 @@
 - 新错误码：`meeting_ambiguous` / `session_claimed` / `instance_draining`（未结束实例正在结束，稍后重试）/ `claim_conflict` / `not_supervisor` / `not_invited` / `identity_unresolved` / `session_paused`（ingest）。`instance_ended` 自 v2.1 起不再由建会路径产生，仅保留码位兼容旧消费端。
 - recorder 协议 `protocol=1` 不变（新增错误码属兼容扩展，CONTRACT_RECORDER_STREAM v1.1）。
 - 旧 `(owner, meeting_no)` 去重废除，改实例唯一 + 单人占位（§0）。
+
+## 8. T39 持久化与兼容补充
+
+- Schema v15→v16 增加 `is_supervisor_session INTEGER NOT NULL DEFAULT 0 CHECK (... IN (0,1))`；历史均 false，包括仍运行的历史小C会话。模式只能由通过授权的创建用例写入。
+- normal 的 instance／VC partial unique index 仅覆盖 false；supervisor 分别按 owner+instance、owner+VC 约束。索引覆盖 running/paused/draining，ended 不占位。
+- 日历引用来自各 owner 主日历，跨账号 key 可能不同；VC 绑定按 occurrence 证据及 owner 在会证明消歧，不因同场 supervisor 并存判冲突。无法消歧时 unknown，不能伪造离会／结束。
+- 创建先解析具体 occurrence，不能按 owner+会议号复用跨天旧会话。重试、授权续接和操作指纹保留模式与实例。
+- GUI 保留全部本人未结束会话与既有多候选处理；paused/draining 的采集参数为 null；不静默选会或要求客户端升级。
+- 迁移前备份是回滚依据。创建允许并存的数据后，旧代码／旧唯一索引不能直接降级使用；恢复备份会丢失备份后的会话，须在发布安排中明确。
