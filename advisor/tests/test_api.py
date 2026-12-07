@@ -187,6 +187,11 @@ class CAdmissionTests(ApiBase):
             {'start_ts': 1762800000, 'organizer_open_id': 'ou_O',
              'attendees': ['ou_C', 'ou_B']}]}
 
+    def join(self, *, owner='ou_C', key='special', **kwargs):
+        path = '/sessions' if owner == 'ou_O' else '/supervisor/sessions'
+        return self.post(path, {'owner_open_id': owner,
+                               'meeting_ref': {'no': '123456789'}}, key=key)
+
     def grant(self, open_id, enabled=True):
         self.store.put_supervisor_grant(f'g-{open_id}', open_id=open_id,
                                         enabled=enabled, now=1.0)
@@ -206,7 +211,7 @@ class CAdmissionTests(ApiBase):
         self.assertEqual(body['phase'], 'running')
 
     def test_plain_participant_without_grant_rejected(self):
-        status, body = self.post_error('/sessions',
+        status, body = self.post_error('/supervisor/sessions',
                                        {'owner_open_id': 'ou_B',
                                         'meeting_ref': {'no': '123456789'}},
                                        key='c-nogrant')
@@ -215,7 +220,7 @@ class CAdmissionTests(ApiBase):
     def test_granted_but_not_invited_rejected(self):
         self.calendar.occurrences['123456789'][0]['attendees'] = ['ou_X']
         self.grant('ou_C')
-        status, body = self.post_error('/sessions',
+        status, body = self.post_error('/supervisor/sessions',
                                        {'owner_open_id': 'ou_C',
                                         'meeting_ref': {'no': '123456789'}},
                                        key='c-noinvite')
@@ -223,7 +228,7 @@ class CAdmissionTests(ApiBase):
 
     def test_disabled_grant_rejected(self):
         self.grant('ou_C', enabled=False)
-        status, body = self.post_error('/sessions',
+        status, body = self.post_error('/supervisor/sessions',
                                        {'owner_open_id': 'ou_C',
                                         'meeting_ref': {'no': '123456789'}},
                                        key='c-disabled')
@@ -259,7 +264,7 @@ class CAdmissionTests(ApiBase):
 
     def test_group_member_without_grant_rejected(self):
         self.group_occurrence(members={'ou_B'})
-        status, body = self.post_error('/sessions',
+        status, body = self.post_error('/supervisor/sessions',
                                        {'owner_open_id': 'ou_B',
                                         'meeting_ref': {'no': '123456789'}},
                                        key='c-group-nogrant')
@@ -268,7 +273,7 @@ class CAdmissionTests(ApiBase):
     def test_granted_outside_invited_group_rejected(self):
         self.group_occurrence(members={'ou_OTHER'})
         self.grant('ou_C')
-        status, body = self.post_error('/sessions',
+        status, body = self.post_error('/supervisor/sessions',
                                        {'owner_open_id': 'ou_C',
                                         'meeting_ref': {'no': '123456789'}},
                                        key='c-outside-group')
@@ -281,7 +286,7 @@ class CAdmissionTests(ApiBase):
         def boom(owner, binding, caller_ids):
             raise CalendarError('auth_unavailable')
         self.calendar.chat_member_hit = boom
-        status, body = self.post_error('/sessions',
+        status, body = self.post_error('/supervisor/sessions',
                                        {'owner_open_id': 'ou_C',
                                         'meeting_ref': {'no': '123456789'}},
                                        key='c-group-down')
@@ -333,7 +338,8 @@ class InstantMeetingTests(ApiBase):
         self.grant('ou_C')
         self.calendar.live_meetings['123456789'][0].update(
             {'host_open_id': 'ou_A', 'participants': ['ou_A', 'ou_C']})
-        status, body = self.join(owner='ou_C', key='instant-c')
+        status, body = self.post('/supervisor/sessions',
+            {'owner_open_id': 'ou_C', 'meeting_ref': {'no': '123456789'}}, key='instant-c')
         self.assertEqual(status, 200)
         row = self.store.require_session(body['session_id'])
         self.assertEqual(row['owner_open_id'], 'ou_C')
@@ -342,7 +348,7 @@ class InstantMeetingTests(ApiBase):
     def test_supervisor_not_in_meeting_rejected(self):
         self.grant('ou_C')
         status, body = self.post_error(
-            '/sessions', {'owner_open_id': 'ou_C',
+            '/supervisor/sessions', {'owner_open_id': 'ou_C',
                           'meeting_ref': {'no': '123456789'}},
             key='instant-c-out')
         self.assertEqual((status, body['error']['code']), (409, 'not_in_meeting'))
@@ -977,3 +983,75 @@ class OutboxApiTests(ApiBase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class ExplicitSupervisorModeTests(ApiBase):
+    def grant(self, enabled=True):
+        self.store.put_supervisor_grant('ou_A', open_id='ou_A', enabled=enabled)
+
+    def special(self, key='special'):
+        return self.post('/supervisor/sessions',
+            {'owner_open_id': 'ou_A', 'meeting_ref': {'no': '123456789'}}, key=key)[1]
+
+    def test_organizer_needs_grant_for_explicit_supervisor_mode(self):
+        status, error = self.post_error('/supervisor/sessions',
+            {'owner_open_id': 'ou_A', 'meeting_ref': {'no': '123456789'}}, key='ungranted')
+        self.assertEqual((status, error['error']['code']), (409, 'not_supervisor'))
+        _, normal = self.join()
+        self.assertIs(normal['is_supervisor_session'], False)
+
+    def test_same_owner_same_occurrence_two_modes_and_mode_scoped_reuse(self):
+        self.grant()
+        _, normal = self.join()
+        special = self.special()
+        repeated = self.special('special-retry')
+        self.assertIs(special['is_supervisor_session'], True)
+        self.assertNotEqual(normal['session_id'], special['session_id'])
+        self.assertEqual(special['session_id'], repeated['session_id'])
+        self.assertEqual(len(self.spy.started), 2)
+
+    def test_normal_request_cannot_opt_into_supervisor_or_fallback(self):
+        self.grant()
+        self.calendar.occurrences = {'123456789': [
+            {'start_ts': 100, 'organizer_open_id': 'ou_O', 'attendees': ['ou_A']}]}
+        status, error = self.post_error('/sessions', {'owner_open_id': 'ou_A',
+            'meeting_ref': {'no': '123456789'}, 'is_supervisor_session': True}, key='forged')
+        self.assertEqual((status, error['error']['code']), (409, 'not_organizer'))
+        self.assertTrue(self.special()['is_supervisor_session'])
+
+    def test_revocation_blocks_new_requests_but_allows_existing_status_and_end(self):
+        self.grant()
+        special = self.special()
+        self.grant(False)
+        status, error = self.post_error('/supervisor/sessions',
+            {'owner_open_id': 'ou_A', 'meeting_ref': {'no': '123456789'}}, key='revoked')
+        self.assertEqual((status, error['error']['code']), (409, 'not_supervisor'))
+        # Technical replay remains the result of the already completed request.
+        self.assertEqual(self.special()['session_id'], special['session_id'])
+        self.assertEqual(self.get('/sessions/' + special['session_id'] + '/status')[0], 200)
+        self.assertEqual(self.post('/sessions/' + special['session_id'] + '/end',
+                                  {'owner_open_id': 'ou_A'})[1]['phase'], 'draining')
+
+    def test_same_idempotency_key_cannot_switch_modes(self):
+        self.grant()
+        self.join(key='mode-key')
+        status, error = self.post_error('/supervisor/sessions',
+            {'owner_open_id': 'ou_A', 'meeting_ref': {'no': '123456789'}}, key='mode-key')
+        self.assertEqual((status, error['error']['code']), (409, 'operation_conflict'))
+
+    def test_no_instance_reference_resolves_current_occurrence_before_reuse(self):
+        self.grant()
+        self.calendar.occurrences = {'123456789': [
+            {'start_ts': 100, 'organizer_open_id': 'ou_A', 'event_id': 'occurrence-one'}]}
+        first = self.special()
+        self.calendar.occurrences['123456789'][0].update(
+            start_ts=86500, event_id='occurrence-two')
+        second = self.special('next-day')
+        self.assertNotEqual(first['session_id'], second['session_id'])
+        self.assertNotEqual(first['meeting_instance_key'], second['meeting_instance_key'])
+
+    def test_supervisor_creation_keeps_credential_gates(self):
+        self.grant()
+        self.auth.mode = 'missing'
+        status, error = self.post_error('/supervisor/sessions',
+            {'owner_open_id': 'ou_A', 'meeting_ref': {'no': '123456789'}}, key='needs-auth')
+        self.assertEqual((status, error['error']['code']), (409, 'authorization_required'))

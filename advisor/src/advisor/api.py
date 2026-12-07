@@ -183,6 +183,8 @@ class AdvisorApi:
         self._idempotency_guard = threading.Lock()
         from .control_api import BotControlApi
         self.bot_control = BotControlApi(self)
+        from .supervisor_mode import SupervisorSessionUseCase
+        self.supervisor_sessions = SupervisorSessionUseCase(self)
 
     def with_idempotency(self, key, scope, request, action):
         if not key or not isinstance(key, str) or len(key) > 128:
@@ -228,6 +230,14 @@ class AdvisorApi:
                            missing_credentials=missing, **first)
 
     def create_session(self, body):
+        return self._create_session(body, admission=self._admit_normal)
+
+    @staticmethod
+    def _admit_normal(owner, binding):
+        if not binding.get('organizer_ok', True):
+            raise ApiError(409, 'not_organizer', 'caller is not the organizer or host')
+
+    def _create_session(self, body, *, admission, is_supervisor_session=False):
         owner = body.get('owner_open_id')
         meeting_ref = body.get('meeting_ref') or {}
         meeting_no = meeting_ref.get('no')
@@ -236,20 +246,6 @@ class AdvisorApi:
             raise ApiError(400, 'bad_message', 'owner_open_id and meeting_ref.no required')
 
         self._gate_join_credentials(owner, meeting_no)
-        # Cheap retry shortcut (same owner, same meeting_no, running/paused):
-        # the single-claim rule means this must be the caller's session for that
-        # meeting; avoids the calendar round-trip on command retries. Draining
-        # is excluded so it surfaces as instance_draining (one session per
-        # active instance, STATE_MACHINES v2 §0).
-        active = self.store.find_active_session(owner, meeting_no)
-        if active is not None and (not meeting_ref.get('instance_key')
-                or active['meeting_instance_key'] == meeting_ref['instance_key']):
-            LOG.info('session reuse: session=%s meeting=%s owner=%s',
-                     active['session_id'], meeting_no, owner)
-            with self.store.unit_of_work() as tx:
-                record_effect(tx,body.get('_bot_operation_id'),{'session_id':active['session_id']})
-            return self._session_response(dict(active), existing=True)
-
         try:
             binding = self.calendar.validate(owner, meeting_ref)
         except CalendarError as exc:
@@ -257,29 +253,7 @@ class AdvisorApi:
                 raise ApiError(409, exc.code, 'calendar validation failed') from None
             binding = self._live_binding(owner, meeting_no, exc)
 
-        # Admission (STATE_MACHINES v2 §0): A organizer/host path first, then
-        # the C path. Calendar meetings use the invite list (+ invited chats);
-        # instant meetings accept an enabled supervisor who is in the meeting.
-        if binding.get('kind') == 'instant':
-            if not binding.get('organizer_ok', True):
-                if owner not in self.store.enabled_supervisor_open_ids():
-                    raise ApiError(409, 'not_organizer',
-                                   'caller is not the instant meeting host')
-                attendees = binding.get('attendees') or set()
-                caller_ids = binding.get('caller_ids') or {owner}
-                if not (attendees & caller_ids):
-                    raise ApiError(409, 'not_in_meeting',
-                                   'supervisor is not currently in the meeting')
-        elif not binding.get('organizer_ok', True):
-            if owner not in self.store.enabled_supervisor_open_ids():
-                raise ApiError(409, 'not_supervisor',
-                               'caller is neither the organizer nor a supervisor')
-            attendees = binding.get('attendees') or set()
-            caller_ids = binding.get('caller_ids') or {owner}
-            if not (attendees & caller_ids) \
-                    and not self._chat_invite_hit(owner, binding, caller_ids):
-                raise ApiError(409, 'not_invited',
-                               'supervisor is not on this occurrence invite list')
+        admission(owner, binding)
 
         expected_instance = meeting_ref.get('instance_key')
         actual_instance = meeting_instance_key(
@@ -302,7 +276,8 @@ class AdvisorApi:
                     binding.get('start') or 0),
                 organizer_open_id=binding.get('organizer') or owner,
                 vc_meeting_id=binding.get('vc_meeting_id'),
-                operation_id=body.get('_bot_operation_id'))
+                operation_id=body.get('_bot_operation_id'),
+                is_supervisor_session=is_supervisor_session)
         except StateError as exc:
             failure = _state_error(exc)
             if failure.code == 'claim_conflict':
@@ -400,6 +375,7 @@ class AdvisorApi:
                              else 'calendar'),
             'meeting_instance_key': session['meeting_instance_key'],
             'started_at': session['started_at'], 'existing': existing,
+            'is_supervisor_session': bool(session['is_supervisor_session']),
             'recorder_command_args': {
                 'session': session['session_id'],
                 'event': f"{session['event_calendar_id']}/{session['event_id']}",
@@ -470,76 +446,11 @@ class AdvisorApi:
 
     # -- supervisor grants (CONTRACT_ADVISOR_API §9.3/§9.4) --------------------
 
-    def _resolve_grant_identity(self, login_name):
-        """login_name -> unique open_id via the identity directory.
-
-        Accepts an ``ou_`` open_id directly, a full email, or a bare login
-        that is matched against the directory's Feishu ``user_id`` (login
-        name, CONTRACT_AUTH v1.7) and then completed with the configured
-        default email domain. Returns None when the directory cannot resolve
-        it uniquely (the grant row is then stored disabled with open_id NULL,
-        per §9.4).
-        """
-        if not isinstance(login_name, str) or not login_name.strip():
-            return None
-        candidate = login_name.strip()
-        if candidate.startswith('ou_'):
-            return candidate
-        return self.store.find_user_by_login(candidate, self.email_domain)
-
-    def _refresh_directory_logins(self):
-        """Best-effort pull of auth profiles for pre-v1.7 directory rows.
-
-        Runs when a supervisor login cannot be resolved: the auth profile may
-        already carry the Feishu user_id (CONTRACT_AUTH v1.7 lazy backfill).
-        Degrades silently — resolution then simply fails as before.
-        """
-        for open_id in self.store.users_missing_user_id():
-            try:
-                profile = self.auth.user_profile(open_id)
-            except AuthUnavailable:
-                return
-            if profile is None:
-                self.store.upsert_user(open_id, now=self.clock())
-                continue
-            self.store.upsert_user(open_id, name=profile.get('name'),
-                                   en_name=profile.get('en_name'),
-                                   email=profile.get('email'),
-                                   user_id=profile.get('user_id'), now=self.clock())
-
     def admin_supervisors(self):
-        rows = self.store.supervisor_grants()
-        return {'supervisors': [
-            {'login_name': row['login_name'], 'open_id': row['open_id'],
-             'enabled': bool(row['enabled']),
-             'updated_at': row['updated_ns'] / 1e9,
-             'updated_by': row['updated_by']} for row in rows]}
+        return self.supervisor_sessions.admin_supervisors()
 
     def admin_put_supervisor(self, body):
-        login_name = body.get('login_name')
-        enabled = body.get('enabled')
-        if not isinstance(login_name, str) or not login_name.strip() \
-                or not isinstance(enabled, bool):
-            raise ApiError(400, 'bad_message', 'login_name and enabled required')
-        open_id = self._resolve_grant_identity(login_name)
-        if enabled and open_id is None and not login_name.strip().startswith('ou_'):
-            # the directory may predate CONTRACT_AUTH v1.7 login capture
-            self._refresh_directory_logins()
-            open_id = self._resolve_grant_identity(login_name)
-        if enabled and open_id is None:
-            # keep an audit trail but never enable an unresolved identity
-            self.store.put_supervisor_grant(login_name.strip(), open_id=None,
-                                            enabled=False, now=self.clock())
-            raise ApiError(409, 'identity_unresolved',
-                           'login does not resolve to a unique known open_id; '
-                           'the user must authorize/login once first')
-        row = self.store.put_supervisor_grant(login_name.strip(), open_id=open_id,
-                                              enabled=enabled, now=self.clock())
-        LOG.info('supervisor grant: login=%s open_id=%s enabled=%s',
-                 row['login_name'], row['open_id'], row['enabled'])
-        return {'login_name': row['login_name'], 'open_id': row['open_id'],
-                'enabled': bool(row['enabled']),
-                'updated_at': row['updated_ns'] / 1e9, 'updated_by': row['updated_by']}
+        return self.supervisor_sessions.admin_put_supervisor(body)
 
     # -- admin config (CONTRACT_ADVISOR_API §9.5) ------------------------------
 
@@ -1055,6 +966,10 @@ def build_api_server(api: AdvisorApi, host='127.0.0.1', port=8380,
                 return
 
             def run(body):
+                if parsed.path == '/supervisor/sessions':
+                    return api.with_idempotency(
+                        key, 'create_supervisor_session', body,
+                        lambda: api.supervisor_sessions.create(body))
                 if parsed.path == '/sessions':
                     return api.with_idempotency(
                         key, 'create_session', body,
