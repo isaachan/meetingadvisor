@@ -248,3 +248,14 @@ class SessionModeTests(unittest.TestCase):
         self.assertTrue(existing)
         self.assertEqual(reused['session_id'], first['session_id'])
         self.assertEqual(reused['meeting_instance_key'], first['meeting_instance_key'])
+
+    def test_owner_notices_carry_the_session_mode(self):
+        normal, _ = self.create()
+        special, _ = self.create(special=True)
+        for session in (normal, special):
+            self.store.insert_owner_notice(session['session_id'], 'A', 'notice', now=100,
+                                           provider='meeting-observer')
+        payloads = {row[0]: json.loads(row[1]) for row in self.store._db.execute(
+            'SELECT session_id,payload FROM bot_notifications')}
+        self.assertIs(payloads[normal['session_id']]['is_supervisor_session'], False)
+        self.assertIs(payloads[special['session_id']]['is_supervisor_session'], True)

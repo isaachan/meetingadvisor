@@ -166,3 +166,22 @@ class BotControlTests(unittest.TestCase):
                 'action': 'supervisor_end', 'arguments': {'session_id': sid}})
             self.assertEqual(self.api.bot_control.execute(identifier)['state'], 'failed')
         self.assertEqual(self.store.require_session(normal['session_id'])['phase'], 'running')
+
+    def test_end_actions_check_the_target_mode_symmetrically(self):
+        self.enqueue_join()
+        self.api.bot_control.execute('join-1')
+        normal = self.store.list_sessions()[0]
+        self.store.put_supervisor_grant('ou_A', open_id='ou_A', enabled=True)
+        self.api.bot_control.enqueue({'operation_id': 'special-1', 'actor': 'ou_A',
+            'action': 'supervisor_join', 'arguments': {'meeting_no': '123456789'}})
+        self.assertEqual(self.api.bot_control.execute('special-1')['state'], 'succeeded')
+        special = next(s for s in self.store.list_sessions_all() if s['is_supervisor_session'])
+        self.api.bot_control.enqueue({'operation_id': 'end-normal', 'actor': 'ou_A',
+            'action': 'end', 'arguments': {'session_id': special['session_id']}})
+        self.assertEqual(self.api.bot_control.execute('end-normal')['state'], 'failed')
+        self.assertEqual(self.store.require_session(special['session_id'])['phase'], 'running')
+        self.api.bot_control.enqueue({'operation_id': 'end-special', 'actor': 'ou_A',
+            'action': 'supervisor_end', 'arguments': {'session_id': special['session_id']}})
+        self.assertEqual(self.api.bot_control.execute('end-special')['state'], 'succeeded')
+        self.assertEqual(self.store.require_session(special['session_id'])['phase'], 'draining')
+        self.assertEqual(self.store.require_session(normal['session_id'])['phase'], 'running')

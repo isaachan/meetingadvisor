@@ -6,7 +6,7 @@
 
 - [x] **T39.2 · 回归：bot 快照 target 覆盖消息中的明确会议号**（2026-12-08 完成）：`_intent` 先执行快照 target 再解析会议引用，过期 target 会盖过当前消息的会议号，影响正常 join／subscribe。修复由程序校验：消息有明确会议号时，target 仅在会议号一致时用于进一步定位（同号多场可消歧），不一致或无法确认时按当前消息处理；仅有 session ID 的结束类 target 先经 `session_status` 查询会议号再比较（advisor 不可达时重试），状态卡与我的订阅的 target 携带 `meeting_no`。回归覆盖 join／supervisor_join、end／supervisor_end、旧快照查询、查询不可达重试与订阅审批一致性。全量 965 项通过，ruff／pyright 通过。
 
-- [ ] **T39.3 · 一致性：重新授权通知带模式标识；Bot 结束动作模式对称校验**（2026-12-08 立项）：`insert_owner_notice` 的 payload 补 `is_supervisor_session`，与回答、生命周期通知一致；`end` 与 `supervisor_end` 都校验目标模式，底层按 session ID＋owner 结束的通用 API 继续共享。
+- [x] **T39.3 · 一致性：重新授权通知带模式标识；Bot 结束动作模式对称校验**（2026-12-08 完成）：`insert_owner_notice` 的 payload 补 `is_supervisor_session`，与回答、生命周期通知一致；`end` 与 `supervisor_end` 都校验目标会话模式（不匹配 `invalid_state`），底层按 session ID＋owner 结束会话的通用 API 继续共享。回归见 `test_session_modes.py`、`test_bot_control.py`、`bot/tests/test_supervisor_mode.py`。全量 967 项通过，ruff／pyright 通过。
 
 - [ ] **T39.4 · 上线准备：现有 supervisor 使用者迁移说明与真实模型路由验收**（2026-12-08 立项）：部署文档写明非组织者需显式 supervisor 意图（附示例）、历史 session 保留在统计中、新 supervisor session 不计入官网指标及数字停滞的条件；补真实模型路由验收（普通上线、明确 supervisor 上线、上下文切换、含糊表达），集成测试的指定路由只证明处理链路。
 

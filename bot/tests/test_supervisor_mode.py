@@ -98,6 +98,11 @@ class SupervisorDialogueTests(unittest.TestCase):
         result = self.bot._notification_view('operation.succeeded',
             {'action': 'supervisor_join', 'result': self.special[0]}, 'ou_A')
         self.assertIn('Supervisor', result['text'])
+        reauth = self.bot._notification_view('authorization.notice', dict(
+            self.special[0], text='请重新授权'), 'ou_A')
+        self.assertIn('Supervisor', reauth['text'])
+        self.assertNotIn('Supervisor', self.bot._notification_view('authorization.notice',
+            dict(self.special[0], is_supervisor_session=False, text='请重新授权'), 'ou_A')['text'])
 
     def test_model_protocol_accepts_only_explicit_supervisor_actions(self):
         for action in ('supervisor_join', 'supervisor_status', 'supervisor_end'):

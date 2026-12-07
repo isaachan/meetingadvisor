@@ -118,7 +118,7 @@
 
 `GET /supervisor/sessions?owner_open_id=...` 返回本人未结束 supervisor 会话，与 §3.1 相同结构；撤权后仍可查看。结束复用 §3.3，按 session_id 与 owner 校验，不要求当前仍在名单。
 
-模式是服务端创建路径决定的 boolean，不是账号属性。创建、状态、列表、GUI、运维、outbox 及生命周期事件均携带 `is_supervisor_session`。Bot 专用动作 supervisor_join／supervisor_end 在持久化指纹中与普通动作分离；技术幂等重放保留原模式，不能用同 key 更换动作；专用入口不能重放没有指纹的历史缓存（operation_conflict），普通历史请求保留兼容。
+模式是服务端创建路径决定的 boolean，不是账号属性。创建、状态、列表、GUI、运维、outbox、生命周期事件及 `authorization.notice` 均携带 `is_supervisor_session`。Bot 专用动作 supervisor_join／supervisor_end 在持久化指纹中与普通动作分离；技术幂等重放保留原模式，不能用同 key 更换动作；专用入口不能重放没有指纹的历史缓存（operation_conflict），普通历史请求保留兼容。Bot 的 `end` 与 `supervisor_end` 都校验目标会话模式（不匹配返回 409 `invalid_state`）；按 session ID＋owner 结束会话的通用接口（§3.3）继续共享，不区分模式。
 
 ## 3. 会话查询与结束
 

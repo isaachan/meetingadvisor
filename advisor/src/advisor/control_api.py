@@ -97,10 +97,11 @@ class BotControlApi:
                 'instance_key':args.get('instance_key'),
                 '_bot_operation_id': op})
         if action in ('end', 'supervisor_end'):
-            if action == 'supervisor_end' and not self.api.session_status(
-                    args['session_id'])['is_supervisor_session']:
+            if bool(self.api.session_status(
+                    args['session_id'])['is_supervisor_session']) != (action == 'supervisor_end'):
                 from .api import ApiError
-                raise ApiError(409, 'invalid_state', 'target is not a supervisor session')
+                raise ApiError(409, 'invalid_state',
+                               'target session belongs to the other usage mode')
             result = self.api.end_session(args['session_id'], {'owner_open_id': actor})
         elif action in ('approve', 'deny'):
             result = self.api.decide_subscription(args['request_no'],

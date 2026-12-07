@@ -998,7 +998,8 @@ class SessionStore:
         with self.unit_of_work() as tx:
             session = tx.sessions.require(session_id)
             emit(tx, 'authorization.notice', [recipient_open_id],
-                 {'text':content,'title':session['title'],'meeting_no':session['meeting_no']},
+                 {'text':content,'title':session['title'],'meeting_no':session['meeting_no'],
+                  'is_supervisor_session':bool(session['is_supervisor_session'])},
                  event_id=notice_uuid,session_id=session_id,now=moment)
         return notice_uuid
 

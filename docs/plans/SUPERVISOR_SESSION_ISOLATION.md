@@ -343,3 +343,9 @@ GUI 响应新增模式 boolean，保留全部本人候选和 running／paused／
 - 原因：SS-05 把快照 target 的执行提到会议引用解析之前，过期 target 会盖过当前消息里的会议号，影响正常 join／subscribe。
 - 规则（程序校验，不依赖 prompt）：当前消息有明确会议号时，target 仅在会议号一致时用于进一步定位（同号多场可消歧）；不一致或无法确认会议号时忽略 target，按当前消息处理。仅有 session ID 的结束类 target 先经 `session_status` 查询会议号再比较（advisor 不可达时按既有语义重试，不猜测）；状态卡、我的订阅的 target 现携带 `meeting_no`，避免额外查询。
 - 回归：join／supervisor_join 的过期 target 让位于会议号、同号多场用一致 target 消歧、end／supervisor_end 的 target 与会议号不一致时改按会议号定位、仅有 session ID 的旧快照经查询比较、查询不可达时重试、订阅审批 target 与会议号一致性（`bot/tests/test_service.py`、`test_supervisor_mode.py`）。
+
+### T39.3 重新授权通知带模式标识；Bot 结束动作模式对称校验
+
+- `insert_owner_notice` 的 `authorization.notice` payload 补 `is_supervisor_session`，与回答、生命周期通知一致；Bot 渲染沿用 `session_header`。
+- `control_api` 的 `end` 与 `supervisor_end` 都校验目标会话模式，不匹配返回 `invalid_state`；不是越权问题（owner 校验一直存在），只消除两种 Bot 动作的不对称。按 session ID＋owner 结束会话的通用 API 继续共享。
+- 回归：`test_session_modes.py`（通知 payload 模式）、`test_bot_control.py`（双向模式校验）、`bot/tests/test_supervisor_mode.py`（通知渲染）。
