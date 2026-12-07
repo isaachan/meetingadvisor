@@ -150,7 +150,7 @@ class BotServiceTests(unittest.TestCase):
         self.assertEqual(len(self.transport.replies), 1)
         self.assertEqual(len(message.view["items"]), 5)
         self.assertTrue(
-            all(item["actions"][0]["label"] == "入会" for item in message.view["items"])
+            all(item["actions"][0]["label"] == "上线" for item in message.view["items"])
         )
         next_button = next(a for a in message.view["actions"] if a["label"] == "下一页")
         self.click(next_button)
@@ -214,7 +214,7 @@ class BotServiceTests(unittest.TestCase):
         joined = message.view["items"][0]
         self.assertIn("会参谋：进行中", joined["text"])
         self.assertEqual(
-            [a["label"] for a in joined["actions"]], ["停止会参谋", "申请订阅"]
+            [a["label"] for a in joined["actions"]], ["离开", "订阅"]
         )
         stop = joined["actions"][0]
         self.assertEqual(stop["arguments"], {"session_id": "s-live"})
@@ -272,7 +272,7 @@ class BotServiceTests(unittest.TestCase):
         item = self.transport.updates[0][1].view["items"][0]
         self.assertIn("入会成功", item["text"])
         self.assertEqual(
-            [a["label"] for a in item["actions"]], ["停止会参谋", "申请订阅"]
+            [a["label"] for a in item["actions"]], ["离开", "订阅"]
         )
         self.assertEqual(item["actions"][0]["arguments"], {"session_id": "s-new"})
 
@@ -308,7 +308,7 @@ class BotServiceTests(unittest.TestCase):
         self.bot.poll_once()
         item = self.transport.updates[-1][1].view["items"][0]
         self.assertEqual(
-            [a["label"] for a in item["actions"]], ["入会", "申请订阅"]
+            [a["label"] for a in item["actions"]], ["上线", "订阅"]
         )
         self.assertEqual(
             item["actions"][0]["arguments"],

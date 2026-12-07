@@ -1,5 +1,7 @@
 # 待办
 
+- [x] **T34 · bot 会议列表按钮文案调整**（2026-12-07 完成）：会议列表卡片按钮「入会」改「上线」、「申请订阅」改「订阅」、「停止会参谋」改「离开」，「我的订阅」的「取消订阅」按钮改「退订」。仅文案变更。
+
 - [x] **T33 · 重写 README**（2026-12-05 完成）：按「业务价值 / 架构概述 / 目录结构」三部分重写 `README.md`；目录结构逐项说明顶层模块，并细化 `docs/` 下的核心文档、契约与计划文档。仅文档改动，无需跑测试。
 
 - [x] **T32 · GUI / Server 分仓**（2026-12-05 立项）：把 `gui`、`recorder`、`assets` 迁到独立仓 `isaachan/meetingadvisor-client`，保留 git 历史，client 版本从 0.1.0 起；server 端 `min_supported` 改为配置项 `--gui-min-supported`，删除读 `gui/pyproject.toml` 的 `--gui-policy`；契约仍由 server 仓 `docs/contracts/` 权威维护，支持第三方 GUI；`latest.json` 不再承载 `min_supported`（强制只认 server 426）；GUI 全栈 e2e 移到 client 仓做定时非阻塞 job。方案与风险见 [GUI_SERVER_SPLIT.md](docs/plans/GUI_SERVER_SPLIT.md)。2026-12-05：server 与 client 均已推送；旧仓 `gui-v0.1.x` release/tag 已删除；client `module quality` 通过；`gui-v0.1.1`（含 T4 退出修复）已发布（macOS 自签名 `MeetingAdvisor Self-Signed`，`latest.json` 不含 `min_supported`）；部署时设置 `GUI_MIN_SUPPORTED=0.1.0` 启用强制升级。

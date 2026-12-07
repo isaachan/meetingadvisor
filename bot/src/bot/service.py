@@ -395,7 +395,7 @@ class BotService:
             if "end" in allowed:
                 buttons.append(
                     action(
-                        "停止会参谋",
+                        "离开",
                         "end",
                         item_arguments["end"],
                         danger=True,
@@ -404,9 +404,9 @@ class BotService:
                     )
                 )
             if "join" in allowed:
-                buttons.append(action("入会", "join", arguments))
+                buttons.append(action("上线", "join", arguments))
             if "subscribe" in allowed:
-                buttons.append(action("申请订阅", "subscribe", arguments))
+                buttons.append(action("订阅", "subscribe", arguments))
             items.append({"text": text, "actions": buttons})
             targets.append(
                 {
@@ -530,7 +530,7 @@ class BotService:
                     + STATES[row["state"]],
                     "actions": [
                         action(
-                            "撤回申请" if row["state"] == "requested" else "取消订阅",
+                            "撤回申请" if row["state"] == "requested" else "退订",
                             "unsubscribe",
                             args,
                         )
@@ -717,7 +717,7 @@ class BotService:
         ) in ("running", "paused"):
             actions.append(
                 action(
-                    "停止会参谋",
+                    "离开",
                     "end",
                     {"session_id": result["session_id"]},
                     danger=True,
@@ -730,10 +730,10 @@ class BotService:
                 context.get("scope", ""), result["session_id"]
             )
             if join_arguments:
-                actions.append(action("入会", "join", join_arguments))
+                actions.append(action("上线", "join", join_arguments))
         subscribe = original.get("subscribe")
         if subscribe:
-            actions.append(action("申请订阅", "subscribe", subscribe))
+            actions.append(action("订阅", "subscribe", subscribe))
         item["actions"] = actions + item["actions"]
 
     def _rejoin_arguments(self, scope, session_id):
