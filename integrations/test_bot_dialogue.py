@@ -183,9 +183,7 @@ class BotDialogueIntegrationTests(unittest.TestCase):
         card = bed.bus.user_says(bed.service, "ou_A", "会议列表")
         item = card.view["items"][0]
         self.assertIn("会参谋：进行中", item["text"])
-        self.assertEqual(
-            [a["label"] for a in item["actions"]], ["离开", "订阅"]
-        )
+        self.assertEqual([a["label"] for a in item["actions"]], ["离开"])
         stop = item["actions"][0]
         bed.service.handle_card("ou_A", stop["value"], "stop-click")
         self.wait_card("操作结果")
@@ -195,11 +193,7 @@ class BotDialogueIntegrationTests(unittest.TestCase):
         self.assertTrue(wait_until(lambda: len(bed.bus.updates) >= 2), bed.bus.updates)
         joined = bed.bus.updates[0][1].view["items"][0]
         self.assertIn("入会成功", joined["text"])
-        self.assertEqual(
-            [a["label"] for a in joined["actions"]], ["离开", "订阅"]
-        )
+        self.assertEqual([a["label"] for a in joined["actions"]], ["离开"])
         stopped = bed.bus.updates[-1][1].view["items"][0]
         self.assertIn("操作结果", stopped["text"])
-        self.assertEqual(
-            [a["label"] for a in stopped["actions"]], ["上线", "订阅"]
-        )
+        self.assertEqual([a["label"] for a in stopped["actions"]], ["上线"])

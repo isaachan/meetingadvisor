@@ -161,6 +161,45 @@ class BotServiceTests(unittest.TestCase):
             "occurrence-5",
         )
 
+    def test_non_organizer_meeting_shows_only_subscribe(self):
+        self.advisor.meetings[0]["is_organizer"] = False
+        message = self.say()
+        item = message.view["items"][0]
+        self.assertEqual([a["label"] for a in item["actions"]], ["订阅"])
+        self.assertEqual(
+            item["actions"][0]["arguments"],
+            {"meeting_no": "123456789", "instance_key": "occurrence-0"},
+        )
+        snapshot = self.store.context(self.bot.scope("ou_A"))[1]
+        self.assertEqual(snapshot["items"][0]["allowed"], ["subscribe"])
+
+    def test_non_organizer_own_session_shows_only_end(self):
+        self.advisor.meetings[0]["is_organizer"] = False
+        self.advisor.sessions = [
+            {
+                "session_id": "s-supervisor",
+                "title": "会议0",
+                "meeting_no": "123456789",
+                "phase": "paused",
+                "instance_key": "occurrence-0",
+            }
+        ]
+        message = self.say()
+        item = message.view["items"][0]
+        self.assertEqual([a["label"] for a in item["actions"]], ["离开"])
+        self.assertEqual(
+            item["actions"][0]["arguments"], {"session_id": "s-supervisor"}
+        )
+
+    def test_non_organizer_can_join_by_explicit_meeting_reference(self):
+        self.advisor.meetings[0]["is_organizer"] = False
+        self.model.intent = Intent("join", meeting_ref="123456789")
+        self.counter += 1
+        self.bot.handle_message("ou_A", "上线 123456789", "message-" + str(self.counter))
+        self.assertTrue(self.bot.process_once())
+        self.assertEqual(self.advisor.calls[-1][2], "join")
+        self.assertEqual(self.advisor.calls[-1][3]["meeting_no"], "123456789")
+
     def test_button_bypasses_model_uses_bound_occurrence_and_deduplicates(self):
         message = self.say()
         button = message.view["items"][1]["actions"][0]
@@ -213,9 +252,7 @@ class BotServiceTests(unittest.TestCase):
         message = self.say()
         joined = message.view["items"][0]
         self.assertIn("会参谋：进行中", joined["text"])
-        self.assertEqual(
-            [a["label"] for a in joined["actions"]], ["离开", "订阅"]
-        )
+        self.assertEqual([a["label"] for a in joined["actions"]], ["离开"])
         stop = joined["actions"][0]
         self.assertEqual(stop["arguments"], {"session_id": "s-live"})
         self.assertEqual(stop["confirm_title"], "确认停止会参谋")
@@ -271,9 +308,7 @@ class BotServiceTests(unittest.TestCase):
         self.assertEqual(len(self.transport.updates), 1)
         item = self.transport.updates[0][1].view["items"][0]
         self.assertIn("入会成功", item["text"])
-        self.assertEqual(
-            [a["label"] for a in item["actions"]], ["离开", "订阅"]
-        )
+        self.assertEqual([a["label"] for a in item["actions"]], ["离开"])
         self.assertEqual(item["actions"][0]["arguments"], {"session_id": "s-new"})
 
     def test_end_result_restores_join_button_on_source_card(self):
@@ -307,9 +342,7 @@ class BotServiceTests(unittest.TestCase):
         ]
         self.bot.poll_once()
         item = self.transport.updates[-1][1].view["items"][0]
-        self.assertEqual(
-            [a["label"] for a in item["actions"]], ["上线", "订阅"]
-        )
+        self.assertEqual([a["label"] for a in item["actions"]], ["上线"])
         self.assertEqual(
             item["actions"][0]["arguments"],
             {"meeting_no": "123456789", "instance_key": "occurrence-0"},

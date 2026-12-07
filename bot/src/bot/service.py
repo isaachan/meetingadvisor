@@ -373,15 +373,18 @@ class BotService:
             phase_note = ""
             # Per-action arguments: one item can carry both join and end targets.
             item_arguments = {"join": dict(arguments), "subscribe": dict(arguments)}
-            allowed = ["join", "subscribe"]
             if session is not None and session.get("phase") in PHASES:
                 phase = session["phase"]
                 phase_note = "\n会参谋：" + PHASES[phase]
                 if phase in ("running", "paused"):
                     item_arguments["end"] = {"session_id": session["session_id"]}
-                    allowed = ["end", "subscribe"]
+                    allowed = ["end"]
                 else:
                     allowed = []
+            elif row.get("is_organizer"):
+                allowed = ["join"]
+            else:
+                allowed = ["subscribe"]
             text = (
                 f"**{escape_md(row['title'])}**\n"
                 f"{start:%m-%d %H:%M}–{end:%m-%d %H:%M} · 会议号 {row['meeting_no']}\n"
@@ -407,7 +410,13 @@ class BotService:
                 buttons.append(action("上线", "join", arguments))
             if "subscribe" in allowed:
                 buttons.append(action("订阅", "subscribe", arguments))
-            items.append({"text": text, "actions": buttons})
+            items.append(
+                {
+                    "text": text,
+                    "actions": buttons,
+                    "is_organizer": bool(row.get("is_organizer")),
+                }
+            )
             targets.append(
                 {
                     "id": row.get("instance_key")
@@ -726,14 +735,16 @@ class BotService:
                 )
             )
         if name == "end" and result.get("session_id"):
-            join_arguments = self._rejoin_arguments(
-                context.get("scope", ""), result["session_id"]
-            )
-            if join_arguments:
-                actions.append(action("上线", "join", join_arguments))
-        subscribe = original.get("subscribe")
-        if subscribe:
-            actions.append(action("订阅", "subscribe", subscribe))
+            if item.get("is_organizer"):
+                join_arguments = self._rejoin_arguments(
+                    context.get("scope", ""), result["session_id"]
+                )
+                if join_arguments:
+                    actions.append(action("上线", "join", join_arguments))
+            else:
+                subscribe = original.get("subscribe")
+                if subscribe:
+                    actions.append(action("订阅", "subscribe", subscribe))
         item["actions"] = actions + item["actions"]
 
     def _rejoin_arguments(self, scope, session_id):
