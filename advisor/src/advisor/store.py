@@ -596,16 +596,6 @@ class SessionStore:
                 'suggestions': int(row['suggestions'])}
 
     @_locked
-    def find_active_session(self, owner_open_id, meeting_no, *,
-                            phases=('running', 'paused')):
-        """Reuse shortcut: the owner's newest non-ended session for a meeting."""
-        value = self.sessions.find_active(owner_open_id, meeting_no, phases)
-        if value is None:
-            return None
-        value.pop('stream_token', None)
-        return value
-
-    @_locked
     def recoverable_sessions(self):
         """Restart recovery: sessions whose supervisor loop must be resumed."""
         return self.sessions.recoverable()
@@ -758,7 +748,7 @@ class SessionStore:
         return {'session_id': session_id, 'phase': target, 'applied': True}
 
     def bind_vc_meeting(self, session_id, meeting_id):
-        """Bind a VC ID only when exactly one active occurrence owns the number."""
+        """Bind with occurrence evidence and mode-scoped VC uniqueness."""
         with self.unit_of_work() as tx:
             session = tx.sessions.require(session_id)
             if session['phase'] not in ('running', 'paused'):

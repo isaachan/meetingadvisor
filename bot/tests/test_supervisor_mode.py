@@ -102,3 +102,10 @@ class SupervisorDialogueTests(unittest.TestCase):
     def test_model_protocol_accepts_only_explicit_supervisor_actions(self):
         for action in ('supervisor_join', 'supervisor_status', 'supervisor_end'):
             self.assertEqual(validate_intent({'action': action, 'reply': ''}).action, action)
+
+    def test_precise_snapshot_target_wins_over_ambiguous_meeting_number(self):
+        self.special.append(dict(self.special[0], session_id='s-special-two'))
+        self.say(Intent('supervisor_status'))
+        self.say(Intent('supervisor_end', target_id='s-special-two', meeting_ref='123456789'),
+                 '停止 123456789 的第二个 Supervisor 会话')
+        self.assertEqual(self.advisor.calls[-1][2:], ('supervisor_end', {'session_id': 's-special-two'}))

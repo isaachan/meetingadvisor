@@ -1006,10 +1006,6 @@ class OutboxApiTests(ApiBase):
         status, empty = self.get('/outbox/pending?limit=5')
         self.assertEqual(empty['rows'], [])
 
-
-if __name__ == '__main__':
-    unittest.main()
-
 class ExplicitSupervisorModeTests(ApiBase):
     def grant(self, enabled=True):
         self.store.put_supervisor_grant('ou_A', open_id='ou_A', enabled=enabled)
@@ -1082,6 +1078,17 @@ class ExplicitSupervisorModeTests(ApiBase):
             {'owner_open_id': 'ou_A', 'meeting_ref': {'no': '123456789'}}, key='needs-auth')
         self.assertEqual((status, error['error']['code']), (409, 'authorization_required'))
 
+    def test_legacy_cache_without_fingerprint_cannot_be_replayed_as_supervisor(self):
+        self.grant()
+        cached = {'session_id': 'historical-normal', 'phase': 'running'}
+        self.store.save_idempotent_response('legacy-cache', None, cached, now=1)
+        # Existing normal clients retain the pre-v15 replay compatibility.
+        self.assertEqual(self.join(key='legacy-cache')[1], cached)
+        status, error = self.post_error('/supervisor/sessions',
+            {'owner_open_id': 'ou_A', 'meeting_ref': {'no': '123456789'}}, key='legacy-cache')
+        self.assertEqual((status, error['error']['code']), (409, 'operation_conflict'))
+        self.assertEqual(self.store.list_sessions_all(), [])
+
 
 class SessionModeQueryTests(ApiBase):
     def setUp(self):
@@ -1110,3 +1117,7 @@ class SessionModeQueryTests(ApiBase):
              'session_id': self.special['session_id']}, key='forbidden-subscribe')
         self.assertEqual((status, error['error']['code']), (409, 'subscription_not_supported'))
         self.assertIsNone(self.store.active_claim('ou_C'))
+
+
+if __name__ == '__main__':
+    unittest.main()

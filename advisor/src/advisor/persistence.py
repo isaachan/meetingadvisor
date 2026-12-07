@@ -408,13 +408,6 @@ class SessionRepository:
             'WHERE session_id=?',
             (phase, presence, observed_at, deadline, deadline, session_id))
 
-    def other_active_same_meeting(self, meeting_no: str, session_id: str) -> bool:
-        row = self.connection.execute(
-            "SELECT 1 FROM sessions WHERE meeting_no=? AND session_id!=? "
-            "AND phase IN ('running','paused') LIMIT 1",
-            (meeting_no, session_id)).fetchone()
-        return row is not None
-
     def bind_vc(self, session_id: str, meeting_id: str) -> None:
         self.connection.execute(
             'UPDATE sessions SET vc_meeting_id=? WHERE session_id=? '
@@ -504,15 +497,6 @@ class SessionRepository:
     def list_all(self, limit: int) -> list[dict]:
         return [dict(row) for row in self.connection.execute(
             'SELECT * FROM sessions ORDER BY started_at DESC LIMIT ?', (limit,))]
-
-    def find_active(self, owner_open_id: str, meeting_no: str,
-                    phases: tuple[str, ...]) -> dict | None:
-        placeholders = ','.join('?' * len(phases))
-        row = self.connection.execute(
-            f'SELECT * FROM sessions WHERE owner_open_id=? AND meeting_no=? '
-            f'AND phase IN ({placeholders}) ORDER BY started_at DESC LIMIT 1',
-            (owner_open_id, meeting_no, *phases)).fetchone()
-        return dict(row) if row else None
 
     def recoverable(self) -> list[dict]:
         return [dict(row) for row in self.connection.execute(

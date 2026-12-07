@@ -1,7 +1,7 @@
 # Supervisor session 使用模式隔离方案
 
 > 2026-12-07；关联任务：[TODO T39](../../TODO.md)。
-> 状态：业务方向及实施前边界已确认，开始实施；以下任务完成记录为准。
+> 状态：SS-01～SS-08 已完成开发与本地自动化验收，全部任务独立提交；未部署 Prod／官网，客户端仓库未修改。
 > 范围澄清：所谓“可选包”是逻辑聚合的比喻，不要求独立发行、安装或卸载；本期只建设服务端多 session 能力，客户端维持现有单 session 行为，不更新客户端。
 
 ## 1. 背景与目标
@@ -172,7 +172,7 @@ supervisor 专属用例 ───────┘
 - 服务端创建、查询、操作、生命周期和重启恢复不得假定一个 owner 只有一个 session。
 - 多 session 能力通过服务端 API 和集成测试验证；不以桌面客户端多机现场验收作为完成条件。
 - 核查现有 GUI API 的兼容性，保持现有单 session 使用流程和多候选处理行为；不替客户端静默选会，不新增会话选择协议要求。
-- 多候选时现有客户端可能无法开始采集，即使只有一个正常 session 也不自动优先选择；此限制已接受，列入兼容验收，不通过服务端静默选会绕过。
+- 多候选时现有客户端无法开始采集，且会停止当前采集，即使只有一个正常 session 也不自动优先选择；此限制已接受，列入兼容验收，不通过服务端静默选会绕过。
 - 同一 session 的多设备／多音源冲突保持现有采集规则，不因本次放开多 session 而默认放开重复采集。
 - 不因本功能要求客户端升级或提高最低支持版本。服务端支持多 session，不等于当前客户端能完整使用这些并发能力；这是已接受的本期范围边界。
 
@@ -186,7 +186,7 @@ supervisor 专属用例 ───────┘
 - 历史测试会话仍保留在正式统计中；从新功能上线后才执行新模式归属。
 - 包括迁移时仍未结束的历史 session，均按正常 session 继续处理，不自动转换模式。
 - 更新 schema、索引及 claims 时检查存量约束，保证迁移后的正常业务唯一性不弱化。
-- 核查幂等响应缓存、bot operation 及未完成授权意图；旧正常请求不得在升级后被猜测为 supervisor 请求。
+- 核查幂等响应缓存、bot operation 及未完成授权意图；旧正常请求不得在升级后被猜测为 supervisor 请求。新专用入口要求缓存具备匹配指纹，旧 NULL 指纹缓存不能用于 supervisor 重放，返回 operation_conflict；普通历史请求保留兼容。
 - 保持当前客户端的单 session 协议和处理行为，不增加模式展示／目标选择的强制要求，不为本功能引入客户端强制升级。
 - 记录迁移备份和回滚限制，尤其是允许并存的 session 创建后，旧代码／旧索引可能无法理解新数据，不能承诺直接降级可用。
 
@@ -235,7 +235,7 @@ T39 是总任务，下列步骤实施时按依赖拆成可独立验证的任务�
 - [x] **SS-05 · Bot 及运维交互**：聚合专属意图处理、授权续接、多目标操作、带会议来源的结果、模式展示及名单管理。
 - [x] **SS-06 · 服务端多 session 与现有客户端兼容**：验证同账号正常／多个 supervisor session 的服务端并存及 session 级绑定，回归现有客户端单 session API 行为；不修改客户端，不做多机现场验收。
 - [x] **SS-07 · 统计和文档收口**：正式指标统一过滤、快照口径、旧文档更新，明确历史 `false` 的含义。
-- [ ] **SS-08 · 集成与聚合效果验收**：完成下节服务端测试矩阵，回归正常单 session 使用链路；审查特殊逻辑是否集中、通用引擎是否保持角色无关。
+- [x] **SS-08 · 集成与聚合效果验收**：完成下节服务端测试矩阵，回归正常单 session 使用链路；审查特殊逻辑是否集中、通用引擎是否保持角色无关。
 
 建议顺序：SS-01 → SS-02 → SS-03／SS-04 → SS-05／SS-06／SS-07 → SS-08。实现过程中不在 Prod 或官网环境做写入式验证，遵守仓库只读约束。
 
@@ -302,3 +302,28 @@ GUI 响应新增模式 boolean，保留全部本人候选和 running／paused／
 ### SS-07 实施记录
 
 正式会议／分钟／建议统一在 eligible 查询中增加模式 false 边界；账号名单增删不影响历史，历史迁移与音频证据口径不变。已更新需求、状态机、领域图、架构、API／推理身份契约、公开统计及部署回滚说明；快照沿用既有定时拉取协议，本地任务不在 Prod／官网触发写入。advisor 358、其余全部模块与 integration 45 通过；ruff／pyright 通过。重构检查：三项指标共享 eligible 边界，没有在各指标分散追加条件。
+
+### 现有客户端只读核查
+
+核查本地独立客户端仓库 HEAD `65fb8c6`：`gui/sessions.py::normalize_sessions` 接受新增模式字段并保留多个候选（已以单正常、单 supervisor、两者并存的 payload 实际调用验证）；`gui/app.py::do_poll_sessions` 多候选不自动连接，`_auto_stop_ended_session` 多候选会停止当前采集。这是保留现有单 session 行为的具体结果；未修改客户端仓库。
+
+### SS-08 实施记录与最终验收
+
+- 完成真实本地 HTTP／WS 进程链路：未授权自称 supervisor 拒绝；授权卡片跨 Bot 重启续接，双击不重复建会；同账号两种模式同场并存；正常订阅及审批仅影响正常 session；两路音频产生独立回答，supervisor IM 仅 owner；结束 supervisor 不结束正常会话；正式聚合排除 true，名单变更不改变结果。
+- 补充跨连接同时创建正常及多个 supervisor 的事务去重、paused 复用、全部未结束阶段恢复、同 owner 暂停／恢复／空闲时钟隔离、明确快照目标优先于歧义会议号的回归。
+- VC 绑定同时支持跨账号日历 ID／事件 ID 不同的引用；多候选详情查询共享既有单次观测超时预算，未检查完的候选一律 unknown，避免候选数量放大阻塞时间。
+- 新专用创建入口要求匹配的幂等指纹，旧 NULL 指纹缓存不能跨模式重放；普通历史缓存兼容不变。已删除 owner+会议号快速复用与全局同号冲突的废弃方法。
+- 最终全量：advisor 364、bot 80、auth 58、stt-server 48、llm-gateway 98、admin-site 58、prompt-studio 127、shared 7、harness 47、scripts 19、integration 46，共 952 项；通过，gateway 的 5 项真实模型 opt-in 和 integration 的 2 项 Linux 日志平台条件测试沿用环境跳过。
+- 全部模块 ruff／pyright 通过（STT 的 pyright 显式选择本地 Python 3.14 虚拟环境）；integration／scripts 按 CI 的 advisor ruff 配置通过；运维页面 JavaScript 通过 Node 语法检查。独立客户端 parser 的只读兼容核查见上节。
+- 重构检查：专属授权／准入与交互集中，查询和能力边界明确，未向 STT、转写、推理或通用 SessionSupervisor 增加 supervisor 角色判断；没有新增插件装配框架或跨服务源码依赖。
+
+| 验收范围 | 主要证据 |
+|---|---|
+| 准入、模式、幂等、统计 | `advisor/tests/test_api.py`，含 CAdmissionTests／ExplicitSupervisorModeTests／PublicStatsTests |
+| 迁移、占位、并发及恢复 | `advisor/tests/test_session_modes.py`、`test_schema_upgrade.py`、历史 schema v3～v15 夹具 |
+| VC 绑定与候选预算 | `advisor/tests/test_meeting_observer.py`、`test_session_modes.py` |
+| 专属交互、续接、目标选择、通知 | `bot/tests/test_supervisor_mode.py`、`advisor/tests/test_bot_control.py` |
+| 同账号多路采集、跨 session token、进程重启 | `integrations/test_session_modes.py`、`advisor/tests/test_gui_face.py` |
+| Bot 模型 API、授权续接、重启、订阅及正式统计闭环 | `integrations/test_bot_dialogue.py` |
+
+部署后的真实飞书现场表现及官网下一轮聚合快照，按实际发布流程核对；本次未在 Prod／官网执行部署、启停、数据或配置修改。现有客户端多候选会停止／阻止采集，该已接受的范围限制保持。

@@ -14,7 +14,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib import parse
 
 from .auth_client import AuthorizationRequired, AuthUnavailable
-from .control import record_effect
 from .errors import StateError, StorageError
 from .feishu_docs import DocsFetch
 from .gui_policy import GuiPolicy
@@ -187,7 +186,7 @@ class AdvisorApi:
         from .supervisor_mode import SupervisorSessionUseCase
         self.supervisor_sessions = SupervisorSessionUseCase(self)
 
-    def with_idempotency(self, key, scope, request, action):
+    def with_idempotency(self, key, scope, request, action, *, require_fingerprint=False):
         if not key or not isinstance(key, str) or len(key) > 128:
             raise ApiError(400, 'bad_message', 'missing or invalid idempotency key')
         fingerprint = digest([scope, request])
@@ -197,7 +196,8 @@ class AdvisorApi:
             cached = self.store.idempotent_response(key)
             if cached is not None:
                 stored_fingerprint, cached_response = cached
-                if stored_fingerprint is not None and stored_fingerprint != fingerprint:
+                if ((stored_fingerprint is None and require_fingerprint)
+                        or (stored_fingerprint is not None and stored_fingerprint != fingerprint)):
                     raise ApiError(409, 'operation_conflict',
                                    'idempotency key reused for a different request')
                 return cached_response, True
@@ -996,7 +996,7 @@ def build_api_server(api: AdvisorApi, host='127.0.0.1', port=8380,
                 if parsed.path == '/supervisor/sessions':
                     return api.with_idempotency(
                         key, 'create_supervisor_session', body,
-                        lambda: api.supervisor_sessions.create(body))
+                        lambda: api.supervisor_sessions.create(body), require_fingerprint=True)
                 if parsed.path == '/sessions':
                     return api.with_idempotency(
                         key, 'create_session', body,

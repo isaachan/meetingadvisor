@@ -303,6 +303,14 @@ class BotService:
             return self._dispatch(
                 task, name, {"filters": intent.filters} if name == "meetings" else {}
             )
+        items = snapshot.get("items", [])
+        target = next((i for i in items if i["id"] == intent.target_id), None)
+        if target and name in target.get("allowed", []):
+            # Snapshots written before per-action arguments carried one flat dict.
+            arguments = target.get("arguments") or {}
+            if isinstance(arguments, dict) and name in arguments:
+                arguments = arguments[name]
+            return self._dispatch(task, name, arguments)
         if intent.meeting_ref:
             raw = json.loads(task["input"])["text"]
             if intent.meeting_ref not in raw or name not in ("join", "subscribe", "end", supervisor_mode.JOIN, supervisor_mode.END):
@@ -328,14 +336,6 @@ class BotService:
                     **({"password": password} if name in ("join", supervisor_mode.JOIN) else {}),
                 },
             )
-        items = snapshot.get("items", [])
-        target = next((i for i in items if i["id"] == intent.target_id), None)
-        if target and name in target.get("allowed", []):
-            # Snapshots written before per-action arguments carried one flat dict.
-            arguments = target.get("arguments") or {}
-            if isinstance(arguments, dict) and name in arguments:
-                arguments = arguments[name]
-            return self._dispatch(task, name, arguments)
         # Never pick the newest request or guess a target from a stale/missing snapshot.
         if name == supervisor_mode.JOIN:
             return supervisor_mode.meetings(self, task, {"filters": intent.filters})

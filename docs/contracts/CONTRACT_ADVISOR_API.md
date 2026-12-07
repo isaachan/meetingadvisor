@@ -118,7 +118,7 @@
 
 `GET /supervisor/sessions?owner_open_id=...` 返回本人未结束 supervisor 会话，与 §3.1 相同结构；撤权后仍可查看。结束复用 §3.3，按 session_id 与 owner 校验，不要求当前仍在名单。
 
-模式是服务端创建路径决定的 boolean，不是账号属性。创建、状态、列表、GUI、运维、outbox 及生命周期事件均携带 `is_supervisor_session`。Bot 专用动作 supervisor_join／supervisor_end 在持久化指纹中与普通动作分离；技术幂等重放保留原模式，不能用同 key 更换动作。
+模式是服务端创建路径决定的 boolean，不是账号属性。创建、状态、列表、GUI、运维、outbox 及生命周期事件均携带 `is_supervisor_session`。Bot 专用动作 supervisor_join／supervisor_end 在持久化指纹中与普通动作分离；技术幂等重放保留原模式，不能用同 key 更换动作；专用入口不能重放没有指纹的历史缓存（operation_conflict），普通历史请求保留兼容。
 
 ## 3. 会话查询与结束
 
@@ -336,7 +336,7 @@ v1 中「revoked 终态再申请 → 409」作废（已定 2026-11-16）；旧 `
 
 ### 8.3 `GET /gui/sessions` —— 活跃会话发现（Bearer）
 
-T39：返回全部本人未结束会话，包含两种模式；新增 boolean `is_supervisor_session`。现有单 session 客户端多候选时可能无法采集，不静默优先正常会话，不变更版本门或要求升级。
+T39：返回全部本人未结束会话，包含两种模式；新增 boolean `is_supervisor_session`。现有单 session 客户端多候选时阻止新采集并停止当前采集，不静默优先正常会话，不变更版本门或要求升级。
 
 请求头 `Authorization: Bearer dt-…` → 200：
 

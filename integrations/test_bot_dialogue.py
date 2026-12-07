@@ -197,3 +197,100 @@ class BotDialogueIntegrationTests(unittest.TestCase):
         stopped = bed.bus.updates[-1][1].view["items"][0]
         self.assertIn("操作结果", stopped["text"])
         self.assertEqual([a["label"] for a in stopped["actions"]], ["上线"])
+
+    def test_supervisor_authorization_resume_and_normal_fanout_stay_separate(self):
+        from contextlib import ExitStack
+        from bot.advisor_client import AdvisorApiError
+
+        bed = self.bed
+        client = bed.service.advisor
+        client._call('POST', '/admin/supervisors', {'login_name': 'ou_A', 'enabled': True},
+                     idempotency_key='grant-mode-owner')
+        self.route = {'action': 'supervisor_join', 'reply': '', 'meeting_ref': '123456789'}
+        rejected = bed.bus.user_says(bed.service, 'ou_B', '以 supervisor 身份上线 123456789')
+        self.assertIn('尚未获授权', str(rejected))
+        bed.bus.user_says(bed.service, 'ou_A', '以 supervisor 身份上线 123456789')
+        authorization = self.wait_card('需要完成授权')
+        self.assertIn('Supervisor', str(authorization))
+        bed.authorize('ou_A')
+        # Continuation is persisted across a Bot restart; no new LLM routing call.
+        requests_before_resume = len(self.requests)
+        bed.service.stop_polling()
+        bed.service.store.close()
+        self.restart_bot()
+        resume = next(a for a in authorization.view['actions'] if a['label'] == '检查并继续')
+        after = len(bed.bus.dms)
+        bed.service.handle_card('ou_A', resume['value'], 'special-resume-one')
+        bed.service.handle_card('ou_A', resume['value'], 'special-resume-two')
+        created_notice = self.wait_card('入会成功', after=after)
+        self.assertIn('Supervisor', str(created_notice))
+        self.assertEqual(len(self.requests), requests_before_resume)
+        client = bed.service.advisor
+        special = client.list_supervisor_sessions('ou_A')['sessions'][0]
+        self.assertTrue(special['is_supervisor_session'])
+        self.assertEqual(client.list_sessions('ou_A')['sessions'], [])
+        self.assertEqual(bed.advisor_db_read('SELECT COUNT(*) FROM sessions')[0][0], 1)
+
+        self.route = {'action': 'join', 'reply': '', 'meeting_ref': '123456789'}
+        normal_notice = bed.bus.user_says(bed.service, 'ou_A', '正常上线会议 123456789')
+        self.assertIn('已入会', str(normal_notice))
+        normal = client.list_sessions('ou_A')['sessions'][0]
+        self.assertFalse(normal['is_supervisor_session'])
+        self.assertNotEqual(normal['session_id'], special['session_id'])
+        request_result = client.create_subscription('ou_B', '123456789', message_id='normal-sub')
+        self.assertEqual(request_result['session_id'], normal['session_id'])
+        client.decide_subscription(request_result['request_no'], 'ou_A', 'approve', message_id='normal-approval')
+        with self.assertRaises(AdvisorApiError) as caught:
+            client._call('POST', '/subscription-requests', {'subscriber_open_id': 'ou_B',
+                'meeting_no': '123456789', 'session_id': special['session_id']},
+                idempotency_key='cannot-subscribe-special')
+        self.assertEqual(caught.exception.code, 'subscription_not_supported')
+        self.assertEqual(bed.advisor_db_read('SELECT COUNT(*) FROM subscriptions')[0][0], 1)
+
+        gui_token = bed.gui_device_token('ou_A')
+        opener = request.build_opener(request.ProxyHandler({}))
+        req = request.Request(f'http://127.0.0.1:{bed.ports["api"]}/gui/sessions',
+                              headers={'Authorization': 'Bearer ' + gui_token})
+        with opener.open(req, timeout=10) as response:
+            sessions = json.loads(response.read())['sessions']
+        b_start = len(bed.bus.dms)
+        with ExitStack() as stack:
+            streams = []
+            for session in sessions:
+                args = session['recorder_command_args']
+                ws = stack.enter_context(bed.ingest_connect(session['session_id'], args['token']))
+                bed.ingest_start(ws, session['session_id'], args['token'], event=args['event'])
+                streams.append(ws)
+            for sequence in range(1, 13):
+                for ws in streams:
+                    bed.ingest_frame(ws, sequence)
+            for ws in streams:
+                self.assertGreaterEqual(bed.drain_acks(ws, 10), 10)
+            self.assertTrue(wait_until(lambda: bed.advisor_db_read(
+                "SELECT COUNT(DISTINCT session_id) FROM outbox WHERE kind='reply'")[0][0] == 2,
+                timeout=20), 'both modes should produce independent replies')
+        recipients = bed.advisor_db_read(
+            "SELECT DISTINCT s.is_supervisor_session,o.recipient_id FROM outbox o "
+            "JOIN sessions s ON s.session_id=o.session_id WHERE o.kind='reply' AND o.channel='im'")
+        self.assertIn((False, 'ou_B'), recipients)
+        self.assertEqual({recipient for mode, recipient in recipients if mode}, {'ou_A'})
+        self.assertTrue(all('Supervisor' not in str(message)
+                            for actor, message in bed.bus.dms[b_start:] if actor == 'ou_B'))
+        with self.assertRaises(AdvisorApiError) as caught:
+            client.end_session(special['session_id'], 'ou_B')
+        self.assertEqual(caught.exception.code, 'not_owner')
+        self.route = {'action': 'supervisor_end', 'reply': '', 'meeting_ref': '123456789'}
+        ended_notice = bed.bus.user_says(bed.service, 'ou_A', '结束 supervisor 会参谋 123456789')
+        self.assertIn('Supervisor', str(ended_notice))
+        self.assertTrue(wait_until(lambda: client.session_status(special['session_id'])['phase'] == 'ended'))
+        self.assertEqual(client.session_status(normal['session_id'])['phase'], 'running')
+        self.assertEqual(client._call('GET', '/public-stats')['meetings'], 0)
+        client.end_session(normal['session_id'], 'ou_A', message_id='normal-end')
+        self.assertTrue(wait_until(lambda: client.session_status(normal['session_id'])['phase'] == 'ended'))
+        before = client._call('GET', '/public-stats')
+        self.assertEqual(before['meetings'], 1)
+        client._call('POST', '/admin/supervisors', {'login_name': 'ou_A', 'enabled': False},
+                     idempotency_key='revoke-mode-owner')
+        after = client._call('GET', '/public-stats')
+        for field in ('meetings', 'minutes', 'suggestions'):
+            self.assertEqual(after[field], before[field])

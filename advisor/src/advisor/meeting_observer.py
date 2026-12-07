@@ -36,25 +36,27 @@ def _timestamp(value):
 
 class FeishuMeetingObserver:
     def __init__(self, store, auth, *, base_url=BASE_URL, timeout_s=10,
-                 max_age_s=60, clock=time.time, opener=None):
+                 max_age_s=60, clock=time.time, opener=None, monotonic=time.monotonic):
         self.store, self.auth = store, auth
         self.base_url = base_url.rstrip('/')
         self.timeout_s = timeout_s
         self.max_age_s = max_age_s
         self.clock = clock
+        self.monotonic = monotonic
         self._open = opener or request.build_opener(request.ProxyHandler({})).open
         self._user_ids = {}
         self._lookup_denied = False
         self._notified_at = {}
 
-    def _get(self, path, token, query=None):
+    def _get(self, path, token, query=None, *, timeout_s=None):
         url = self.base_url + path
         if query:
             url += '?' + parse.urlencode(query)
         req = request.Request(url, headers={
             'Authorization': 'Bearer ' + token, 'Accept': 'application/json'})
         try:
-            with self._open(req, timeout=self.timeout_s) as response:
+            with self._open(req, timeout=self.timeout_s if timeout_s is None
+                            else min(self.timeout_s, timeout_s)) as response:
                 raw = response.read(MAX_BODY + 1)
         except error.HTTPError as exc:
             try:
@@ -116,9 +118,9 @@ class FeishuMeetingObserver:
                 self._lookup_denied = True
         return self._active_ids(meeting_no, token)
 
-    def _details(self, meeting_id, token):
+    def _details(self, meeting_id, token, *, timeout_s=None):
         data = self._get('/vc/v1/meetings/' + parse.quote(meeting_id, safe=''),
-                         token, {'with_participants': 'true'})
+                         token, {'with_participants': 'true'}, timeout_s=timeout_s)
         meeting = data.get('meeting')
         if not isinstance(meeting, dict):
             raise ObservationUnavailable()
@@ -131,9 +133,14 @@ class FeishuMeetingObserver:
         if not meeting_id:
             from .meeting_identity import occurrence_anchor
             anchor = occurrence_anchor(session)
+            candidates = self._resolve(session['meeting_no'], token)
             matches = []
-            for candidate in self._resolve(session['meeting_no'], token):
-                detail = self._details(candidate, token)
+            deadline = self.monotonic() + self.timeout_s
+            for candidate in candidates:
+                remaining = deadline - self.monotonic()
+                if remaining <= 0:
+                    return  # unexamined candidates cannot prove uniqueness
+                detail = self._details(candidate, token, timeout_s=remaining)
                 if str(detail.get('meeting_no')) != session['meeting_no']:
                     continue
                 start = _timestamp(detail.get('start_time'))

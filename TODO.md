@@ -1,6 +1,6 @@
 # 待办
 
-- [ ] **T39 · Supervisor session 使用模式隔离**（2026-12-07 立项，方案已确认，实施中）：按 session 模式而非账号分离小C；新增 `is_supervisor_session`（历史全部 `false`），独立授权与自然语言启动入口，不支持订阅、不占正常会议／人员名额、不计入正式业务统计；服务端允许同账号正常 session 与多个 supervisor session 并存，同 owner 同实例同模式重复创建幂等。Supervisor 逻辑集中组织、共享 advisor 引擎，“可选包”仅为低耦合的比喻，不要求独立发行或卸载。客户端本期不更新，保留只能支持一个 session 的现状，多机选会留待未来实际需求。详见 [方案、实施拆分与验收矩阵](docs/plans/SUPERVISOR_SESSION_ISOLATION.md)，含服务端并发、现有客户端兼容与 VC 绑定核查。已补充实施前核查结论，按 SS-01～SS-08 实施并逐项验收。
+- [x] **T39 · Supervisor session 使用模式隔离**（2026-12-07 完成开发与本地自动化验收，未部署）：按 session 模式而非账号分离小C；新增 `is_supervisor_session`（历史全部 `false`），独立授权与自然语言启动入口，不支持订阅、不占正常会议／人员名额、不计入正式业务统计；服务端允许同账号正常 session 与多个 supervisor session 并存，同 owner 同实例同模式重复创建幂等。Supervisor 逻辑集中组织、共享 advisor 引擎，“可选包”仅为低耦合的比喻，不要求独立发行或卸载。客户端本期不更新，保留只能支持一个 session 的现状，多机选会留待未来实际需求。详见 [方案、实施拆分与验收矩阵](docs/plans/SUPERVISOR_SESSION_ISOLATION.md)，含服务端并发、现有客户端兼容与 VC 绑定核查。SS-01～SS-08 全部完成并分别提交；全量 952 项测试（含 integration 46，7 项按环境跳过）通过，ruff／pyright 与运维 JavaScript 语法检查通过。
 
 - [x] **T38 · NSDP 凭据按钮文案调整**（2026-12-07 完成）：授权卡片的「提交版本计划凭据」改为「提交NSDP凭据」，同步 bot 单测与集成测试断言。仅文案变更。
 
@@ -40,7 +40,7 @@
 
 - [ ] **T21 · 日志平台可选项（2026-12-01 立项，本期不做）**：OpenObserve 告警 → 飞书群机器人 webhook（ERROR 突增、`model job failed`、工作时段 10 分钟无日志入库）；仪表盘与保存视图；运维台「附带时间窗全部日志」勾选框；独立 ingestion token、TLS；nginx/journald 日志采集；recorder/gui/prompt-studio 日志接入；`session_id` secondary index。
 
-- [ ] **T19 · `bind_vc_meeting` 的实例口径与 domain concept 不一致**（2026-11-25 立项，现实几乎遇不到）：domain 的会议实例定义为 `meeting_no + 权威日历 occurrence`（[STATE_MACHINES §0](docs/STATE_MACHINES.md)），但 [store.py](advisor/src/advisor/store.py) `bind_vc_meeting()` 的「同会其他人」判断与 [meeting_observer.py](advisor/src/advisor/meeting_observer.py) `_resolve()` 的候选消解都只按 `meeting_no`（时间窗内），未按 `meeting_instance_key`/occurrence 隔离。因此当同一 9 位会议号在时间窗内存在多个不同 occurrence 的非 ended 会话时，VC id 绑定与观察者会被错误地判为冲突/歧义。属既有问题，T20（误结束可重开）实现不处理；待需要时把 bind/observer 的判定收敛到 instance key。
+- [ ] **T19 · 复杂重叠场次／旧数据的 VC 精确映射**（2026-11-25 立项，T39 已完成并存相关部分）：T39 已将 VC 绑定复核改为场次证据与模式作用域，支持同场跨账号日历／事件引用共享真实 VC，观察者以 owner 在会与场次时间消歧。缺少排期锚点的历史数据、无法唯一证明的复杂重叠场次仍保守返回 unknown；未来确需权威 VC 与 occurrence 映射时继续处理。参见 [T39 方案](docs/plans/SUPERVISOR_SESSION_ISOLATION.md)。
 
 - [x] **T18 · CI 收尾：plan-C 质量门禁转绿**（2026-11-25 立项并完成，run 45547864447 全绿）：plan-C 的 `module quality` 自引入起长期红，本轮修复：CI 环境（[quality.yml](.github/workflows/quality.yml) gui 装 libEGL 等系统库、integration 装 `./gui`）、recorder 跨平台 pyright + dev 补 numpy、advisor/stt-server 类型错误、gui smoke 缺系统库时跳过、stt-server 测试 WS 服务任务强引用（[test_service.py](stt-server/tests/test_service.py) 的 `loop.create_task(main())` 未保存返回值，慢机被 GC 回收 → server.close() → 503 flaky）。17 个 job 全绿（含 integration 3.11/3.14、recorder 3.11/3.14、stt-server 3.14）。**遗留可选项**：recorder 的 `audio/windows_{loopback,mic,mute}.py` 已从 pyright 排除（仅由 Windows 构建流程覆盖），如需类型保障可新增 `windows-latest` 的 pyright 作业。
 

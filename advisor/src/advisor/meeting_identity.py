@@ -35,6 +35,11 @@ def binding_conflicts(connection, session, meeting_id):
         elif same:
             if same_scope:
                 return True
+        elif anchor and peer_anchor and anchor[1] == peer_anchor[1] and not same_scope:
+            # Account-local event ids can differ as well as calendar ids. A
+            # shared slot is compatible with independently proven owner/VC
+            # evidence; normal-normal and same-owner supervisor conflicts remain.
+            continue
         elif anchor is None or peer_anchor is None or abs(anchor[1] - peer_anchor[1]) <= 3600:
             # Different plausible overlapping occurrences cannot be collapsed by
             # meeting number alone. A distant occurrence does not block binding.

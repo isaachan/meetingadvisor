@@ -130,3 +130,70 @@ class SessionModeTests(unittest.TestCase):
         special, _ = self.create(special=True)
         self.assertEqual(self.store.active_claim('A')['session_id'], normal['session_id'])
         self.assertEqual(self.store.claims_for_session(special['session_id']), [])
+
+    def test_pause_resume_and_idle_clocks_are_independent_even_for_same_owner(self):
+        from advisor.settings import AdviserSettings
+        from advisor.supervisor import SessionSupervisor
+        from fakes import MockNsdp
+        normal, _ = self.create()
+        special, _ = self.create(special=True)
+        self.store.apply_observation(special['session_id'], owner_presence='present', now=101)
+        self.store.apply_observation(special['session_id'], owner_presence='left', now=102)
+        self.assertEqual(self.store.require_session(special['session_id'])['phase'], 'paused')
+        self.assertEqual(self.store.require_session(normal['session_id'])['phase'], 'running')
+        self.store.record_audio_at(normal['session_id'], now=950)
+        supervisor = SessionSupervisor(self.store, AdviserSettings(), nsdp=MockNsdp(),
+            backend_factory=lambda: None, clock=lambda: 1001)
+        self.assertTrue(supervisor._idle_expired(special['session_id']))
+        self.assertFalse(supervisor._idle_expired(normal['session_id']))
+        self.store.apply_observation(special['session_id'], owner_presence='present', now=1002)
+        self.assertEqual(self.store.require_session(special['session_id'])['phase'], 'running')
+        self.assertTrue(supervisor._idle_expired(special['session_id']))  # resume does not reset idle budget
+
+    def test_normal_and_distinct_supervisors_create_concurrently(self):
+        requests = [('A', False), ('A', True), ('B', True)] * 4
+        def attempt(spec):
+            owner, special = spec
+            store = SessionStore(self.path)
+            try:
+                row, _ = self.create(owner=owner, special=special, store=store)
+                return owner, special, row['session_id']
+            finally:
+                store.close()
+        with ThreadPoolExecutor(max_workers=6) as workers:
+            results = list(workers.map(attempt, requests))
+        by_scope = {}
+        for owner, special, sid in results:
+            by_scope.setdefault((owner, special), set()).add(sid)
+        self.assertTrue(all(len(ids) == 1 for ids in by_scope.values()))
+        self.assertEqual(len({sid for _, _, sid in results}), 3)
+        self.assertIsNone(self.store.active_claim('B'))
+        self.assertEqual(len(self.store.list_sessions()), 3)
+
+    def test_paused_reuse_and_recovery_keep_every_mode_and_unfinished_phase(self):
+        from advisor.settings import AdviserSettings
+        from advisor.supervisor import SessionSupervisor
+        from fakes import MockNsdp
+        normal, _ = self.create()
+        paused, _ = self.create(special=True)
+        draining, _ = self.create(key='123456789|cal/other|200', special=True)
+        self.store.set_phase(paused['session_id'], 'paused', now=101)
+        reused, existing = self.create(special=True)
+        self.assertTrue(existing)
+        self.assertEqual(reused['session_id'], paused['session_id'])
+        self.assertEqual(reused['phase'], 'paused')
+        self.store.set_phase(draining['session_id'], 'draining', now=102)
+        launched = []
+        supervisor = SessionSupervisor(self.store, AdviserSettings(), nsdp=MockNsdp(),
+            backend_factory=lambda: None, clock=lambda: 103)
+        supervisor.start_session = launched.append
+        supervisor.start()
+        self.assertEqual(set(launched), {s['session_id'] for s in (normal, paused, draining)})
+        self.assertEqual(self.store.require_session(paused['session_id'])['phase'], 'paused')
+        self.assertEqual(self.store.require_session(draining['session_id'])['phase'], 'draining')
+
+    def test_independent_account_event_ids_can_bind_same_slot_and_vc(self):
+        normal, _ = self.create(key='123456789|calendar-A/event-A|100')
+        special, _ = self.create(owner='B', key='123456789|calendar-B/event-B|100', special=True)
+        self.assertTrue(self.store.bind_vc_meeting(normal['session_id'], 'same-real-vc'))
+        self.assertTrue(self.store.bind_vc_meeting(special['session_id'], 'same-real-vc'))

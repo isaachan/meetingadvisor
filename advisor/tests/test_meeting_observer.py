@@ -194,7 +194,7 @@ class ObserverTests(unittest.TestCase):
     def test_multiple_vc_candidates_are_filtered_by_occurrence_evidence(self):
         original_details = self.observer._details
         self.observer._resolve = lambda number, token: ['vc-old', 'vc-1']
-        def details(identifier, token):
+        def details(identifier, token, **kwargs):
             if identifier == 'vc-old':
                 return {'meeting_no': '123456789', 'start_time': NOW - 86400,
                         'status': 3, 'participants': [{'id': 'ou_A', 'status': 2}]}
@@ -204,7 +204,7 @@ class ObserverTests(unittest.TestCase):
 
     def test_multiple_plausible_vc_candidates_remain_unknown(self):
         self.observer._resolve = lambda number, token: ['vc-first', 'vc-second']
-        self.observer._details = lambda identifier, token: {
+        self.observer._details = lambda identifier, token, **kwargs: {
             'meeting_no': '123456789', 'start_time': NOW,
             'status': 2, 'participants': [{'id': 'ou_A', 'status': 2}]}
         self.assertIsNone(self.tick()['vc_meeting_id'])
@@ -216,6 +216,20 @@ class ObserverTests(unittest.TestCase):
             is_supervisor_session=True)
         self.assertEqual(self.tick()['vc_meeting_id'], 'vc-1')
         self.assertEqual(self.store.list_sessions('ou_C')[0]['phase'], 'running')
+
+    def test_candidate_resolution_has_one_shared_deadline_and_incomplete_evidence_is_unknown(self):
+        ticks = iter((0.0, 0.0, 11.0))
+        self.observer.monotonic = lambda: next(ticks)
+        self.observer.timeout_s = 10
+        self.observer._resolve = lambda number, token: ['vc-first', 'vc-second']
+        budgets = []
+        def details(identifier, token, *, timeout_s=None):
+            budgets.append(timeout_s)
+            return {'meeting_no': '123456789', 'start_time': NOW, 'status': 2,
+                    'participants': [{'id': 'ou_A', 'status': 2}]}
+        self.observer._details = details
+        self.assertIsNone(self.tick()['vc_meeting_id'])
+        self.assertEqual(budgets, [10.0])
 
 
 if __name__ == '__main__':
