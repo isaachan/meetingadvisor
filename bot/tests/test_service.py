@@ -464,6 +464,10 @@ class BotServiceTests(unittest.TestCase):
                 ),
             },
         )
+        self.assertEqual(
+            [item["label"] for item in message.view["actions"]],
+            ["提交版本计划凭据", "提交 Jira 凭据", "检查并继续"],
+        )
         self.assertIn("链接 10 分钟内有效", message.view["text"])
 
     def test_authorization_card_lists_unrenderable_links_as_copyable_text(self):

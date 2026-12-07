@@ -602,7 +602,6 @@ class BotService:
                 unlinked.append((label, url.strip() if isinstance(url, str) else ""))
         if resume:
             actions.append(action("检查并继续", "resume", resume))
-        actions += navigation()
         lines = ["请在授权页面完成操作，然后点击「检查并继续」。"]
         if linked:
             lines.append("链接 10 分钟内有效。")
