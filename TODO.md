@@ -1,5 +1,7 @@
 # 待办
 
+- [x] **T35 · 修复授权卡片丢弃内网 http 提交链接**（2026-12-07 完成）：新用户只完成飞书 OAuth 后，点会议「上线」时 advisor 返回 nsdp/jira 的 `submit_url`；生产 `PUBLIC_BASE_URL` 是内网 http，bot `_error_view` 原白名单只接受 `https`/`127.0.0.1`/`localhost`，导致链接被静默丢弃，卡片只剩「检查并继续」，用户陷入死胡同。改为接受任意绝对 `http(s)`（受信内部错误负载，非 LLM 输出），并增加兜底：不可渲染或缺失链接时在卡片正文以可复制文本列出 provider/link，且不再错误提示「链接 10 分钟内有效」。补充 bot 单测覆盖内网 http 链接与兜底文案。测试：bot 70、integrations 44（skip 2）、scripts 19、prompt-studio 127 全绿；ruff/pyright 通过。
+
 - [x] **T35 · bot 会议列表按钮按角色显示**（2026-12-07 完成）：会议列表按 `is_organizer` 简化：组织者只显示「上线」，非组织者只显示「订阅」；viewer 自己的 running/paused session 行只保留「离开」，draining 行无按钮。小C 不在列表特殊处理，仍可通过带会议号/链接的对话上线非组织者会议（`meeting_ref` 路径不受列表 `allowed` 限制）。同步修正来源卡片 rearm（不再无条件补回「订阅」）并更新 bot/integration 测试。
 
 - [x] **T34 · bot 会议列表按钮文案调整**（2026-12-07 完成）：会议列表卡片按钮「入会」改「上线」、「申请订阅」改「订阅」、「停止会参谋」改「离开」，「我的订阅」的「取消订阅」按钮改「退订」。仅文案变更。

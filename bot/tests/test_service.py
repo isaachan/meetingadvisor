@@ -413,6 +413,91 @@ class BotServiceTests(unittest.TestCase):
             {"meeting_no": "123456789", "instance_key": "one"},
         )
 
+    def test_authorization_card_renders_http_intranet_submit_links(self):
+        self.advisor.notifications = [
+            {
+                "uuid": "n-auth-http",
+                "recipient": "ou_A",
+                "kind": "operation.authorization_required",
+                "payload": json.dumps(
+                    {
+                        "action": "join",
+                        "arguments": {"meeting_no": "123456789"},
+                        "error": {
+                            "code": "authorization_required",
+                            "missing_credentials": [
+                                {
+                                    "provider": "nsdp",
+                                    "submit_url": (
+                                        "http://meetingadvisor-admin.nioint.com"
+                                        "/nsdp/submit?state=a"
+                                    ),
+                                },
+                                {
+                                    "provider": "jira",
+                                    "submit_url": (
+                                        "http://meetingadvisor-admin.nioint.com"
+                                        "/jira/submit?state=b"
+                                    ),
+                                },
+                            ],
+                        },
+                    }
+                ),
+            }
+        ]
+        self.bot.poll_once()
+        message = self.transport.dms[-1][1]
+        links = {
+            item["label"]: item["url"]
+            for item in message.view["actions"]
+            if item.get("url")
+        }
+        self.assertEqual(
+            links,
+            {
+                "提交版本计划凭据": (
+                    "http://meetingadvisor-admin.nioint.com/nsdp/submit?state=a"
+                ),
+                "提交 Jira 凭据": (
+                    "http://meetingadvisor-admin.nioint.com/jira/submit?state=b"
+                ),
+            },
+        )
+        self.assertIn("链接 10 分钟内有效", message.view["text"])
+
+    def test_authorization_card_lists_unrenderable_links_as_copyable_text(self):
+        self.advisor.notifications = [
+            {
+                "uuid": "n-auth-fallback",
+                "recipient": "ou_A",
+                "kind": "operation.authorization_required",
+                "payload": json.dumps(
+                    {
+                        "action": "join",
+                        "arguments": {"meeting_no": "123456789"},
+                        "error": {
+                            "code": "authorization_required",
+                            "missing_credentials": [
+                                {
+                                    "provider": "nsdp",
+                                    "submit_url": "javascript:alert(1)",
+                                },
+                                {"provider": "jira"},
+                            ],
+                        },
+                    }
+                ),
+            }
+        ]
+        self.bot.poll_once()
+        message = self.transport.dms[-1][1]
+        self.assertFalse(any(a.get("url") for a in message.view["actions"]))
+        text = message.view["text"]
+        self.assertIn("提交版本计划凭据：`javascript:alert(1)`", text)
+        self.assertIn("提交 Jira 凭据：链接不可用", text)
+        self.assertNotIn("链接 10 分钟内有效", text)
+
     def test_notification_claim_prevents_repeated_delivery(self):
         self.advisor.notifications = [
             {

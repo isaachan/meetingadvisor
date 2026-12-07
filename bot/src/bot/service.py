@@ -5,6 +5,7 @@ import json
 import logging
 import threading
 import time
+from urllib.parse import urlsplit
 from uuid import NAMESPACE_URL, uuid5
 from zoneinfo import ZoneInfo
 
@@ -56,6 +57,27 @@ ERRORS = {
     "nsdp_unavailable": "版本计划暂时无法查询，请稍后重试。",
     "advisor_unreachable": "暂时没有收到结果，请查看当前状态确认，先不要重复操作。",
 }
+
+
+def _linkable_url(url):
+    """True for an absolute http(s) URL the card can open as a button.
+
+    These URLs come from the trusted advisor/auth error payload, not from model
+    output, so intranet ``http`` hosts are acceptable. Non-web schemes and
+    relative paths stay out of clickable buttons and are shown as text instead.
+    """
+    if not isinstance(url, str):
+        return False
+    url = url.strip()
+    if not url or any(char.isspace() for char in url):
+        return False
+    parsed = urlsplit(url)
+    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+
+
+def _copyable_url(url):
+    """Inline code keeps an unopenable link visible and copyable in the card."""
+    return "`" + url.replace("`", "'") + "`"
 
 
 class BotService:
@@ -569,23 +591,30 @@ class BotService:
             "jira": "提交 Jira 凭据",
         }
         missing = extra.get("missing_credentials") or [extra]
-        actions = []
+        actions, unlinked, linked = [], [], False
         for item in missing:
+            label = labels.get(item.get("provider"), "前往授权")
             url = item.get("authorize_url") or item.get("submit_url")
-            if isinstance(url, str) and url.startswith(
-                ("https://", "http://127.0.0.1:", "http://localhost:")
-            ):
-                actions.append(
-                    {"label": labels.get(item.get("provider"), "前往授权"), "url": url}
-                )
+            if _linkable_url(url):
+                actions.append({"label": label, "url": url.strip()})
+                linked = True
+            else:
+                unlinked.append((label, url.strip() if isinstance(url, str) else ""))
         if resume:
             actions.append(action("检查并继续", "resume", resume))
         actions += navigation()
-        return view(
-            "需要完成授权",
-            "请在授权页面完成操作，然后点击「检查并继续」。链接 10 分钟内有效。",
-            actions=actions,
-        )
+        lines = ["请在授权页面完成操作，然后点击「检查并继续」。"]
+        if linked:
+            lines.append("链接 10 分钟内有效。")
+        if unlinked:
+            lines.append("以下凭据缺少可点击的链接，请复制链接到浏览器打开或联系管理员：")
+            lines.extend(
+                f"- {label}：{_copyable_url(url)}"
+                if url
+                else f"- {label}：链接不可用"
+                for label, url in unlinked
+            )
+        return view("需要完成授权", "\n".join(lines), actions=actions)
 
     def _notification_view(self, kind, payload, actor):
         if kind.startswith("operation."):
