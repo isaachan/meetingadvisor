@@ -349,3 +349,9 @@ GUI 响应新增模式 boolean，保留全部本人候选和 running／paused／
 - `insert_owner_notice` 的 `authorization.notice` payload 补 `is_supervisor_session`，与回答、生命周期通知一致；Bot 渲染沿用 `session_header`。
 - `control_api` 的 `end` 与 `supervisor_end` 都校验目标会话模式，不匹配返回 `invalid_state`；不是越权问题（owner 校验一直存在），只消除两种 Bot 动作的不对称。按 session ID＋owner 结束会话的通用 API 继续共享。
 - 回归：`test_session_modes.py`（通知 payload 模式）、`test_bot_control.py`（双向模式校验）、`bot/tests/test_supervisor_mode.py`（通知渲染）。
+
+### T39.4 现有使用者迁移说明与真实模型路由验收
+
+- `docs/DEPLOYMENT.md` 增加「使用者迁移」：非组织者名单用户必须改用显式 supervisor 说法（附上线／查看／结束示例），组织者账号不受影响；历史 session 保留计入、新 supervisor session 不计入，名单账号以组织者身份创建的正常会话仍计入，只有后续使用全部来自 supervisor 模式时三项指标才停止增长；客户端同账号同时只保留一个未结束会话。
+- `scripts/probe-bot-llm.py` 增加 `--routing`：16 条用例覆盖普通上线、显式 supervisor 上线、上下文切换、快照仅含 supervisor 目标时的普通上线与含糊表达；明确用例不符退出 1，含糊表达偏离退出 3 供人工确认。判定逻辑有无网络单测（`scripts/test_probe_bot_llm.py`）。
+- **真实模型验收尚未执行**：本机没有 `BOT_LLM_*` 凭据，集成测试的指定路由只证明处理链路。上线前须按 DEPLOYMENT 的命令跑一次并把结果记入发布说明；这是发布前置条件，不是本任务已在本地完成的结论。
