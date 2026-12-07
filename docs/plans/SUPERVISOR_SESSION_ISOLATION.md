@@ -232,7 +232,7 @@ T39 是总任务，下列步骤实施时按依赖拆成可独立验证的任务�
 - [x] **SS-02 · 持久化隔离**：模式字段及历史迁移，正常实例唯一索引、supervisor owner+instance 唯一索引和 claims 作用域；并发与迁移验证。
 - [x] **SS-03 · 专属用例聚合**：移除正常建会的 supervisor fallback，建立独立授权及创建用例；聚合名单管理和准入逻辑，不引入独立发行包要求。
 - [x] **SS-04 · 查询与订阅边界**：正常列表、订阅发现、占位校验、模式内复用、VC 绑定与观测；禁止 supervisor 订阅，全量引擎恢复不漏会话。
-- [ ] **SS-05 · Bot 及运维交互**：聚合专属意图处理、授权续接、多目标操作、带会议来源的结果、模式展示及名单管理。
+- [x] **SS-05 · Bot 及运维交互**：聚合专属意图处理、授权续接、多目标操作、带会议来源的结果、模式展示及名单管理。
 - [ ] **SS-06 · 服务端多 session 与现有客户端兼容**：验证同账号正常／多个 supervisor session 的服务端并存及 session 级绑定，回归现有客户端单 session API 行为；不修改客户端，不做多机现场验收。
 - [ ] **SS-07 · 统计和文档收口**：正式指标统一过滤、快照口径、旧文档更新，明确历史 `false` 的含义。
 - [ ] **SS-08 · 集成与聚合效果验收**：完成下节服务端测试矩阵，回归正常单 session 使用链路；审查特殊逻辑是否集中、通用引擎是否保持角色无关。
@@ -290,3 +290,7 @@ Schema v16；两种模式的实例与 VC partial unique index 分离，superviso
 ### SS-04 实施记录
 
 普通／supervisor owner 查询分离，订阅目标仅正常模式，显式 supervisor ID 和 store 直调均拒绝订阅；投递收件人边界统一复用 approved_recipients。VC 绑定允许同 occurrence 的跨日历引用共享真实 VC，保留正常唯一性及重叠场次歧义保护；多 VC 候选按场次时间和 owner 在会证据消解，证据不唯一则 unknown。恢复仍读取全部未结束 session。advisor 352、其他全部模块与 integration 44 通过；ruff／pyright 通过。重构检查：场次证据集中在 meeting_identity，角色无关的观察者与通用生命周期不增加授权判断。
+
+### SS-05 实施记录
+
+Bot 新增 supervisor_join／supervisor_status／supervisor_end，专属选会和会话展示集中在 bot.supervisor_mode；授权卡片续接保留 action／instance，按钮写操作去重覆盖两种模式。普通会议卡片仅关联正常 session；多目标结束展示候选，明确会议号且唯一时执行。通知／回答带 Supervisor 与 session 来源，运维支持模式筛选。advisor 355、bot 79、其余模块及 integration 44 全部通过；三模块 ruff／pyright 通过。重构检查：共享状态卡片生成器支持专属调用，操作复用通用投递及生命周期，不复制推理链路。

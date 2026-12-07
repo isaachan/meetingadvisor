@@ -8,6 +8,9 @@ from urllib import error, request
 
 PROMPT_VERSION = "bot-dialogue-v1"
 ACTIONS = (
+    "supervisor_join",
+    "supervisor_status",
+    "supervisor_end",
     "meetings",
     "status",
     "subscriptions",
@@ -22,7 +25,7 @@ ACTIONS = (
     "explain",
     "out_of_scope",
 )
-TOPICS = ("meetings", "join", "status", "end", "subscriptions", "authorization")
+TOPICS = ("meetings", "join", "status", "end", "subscriptions", "authorization", "supervisor")
 SCHEMA = {
     "type": "object",
     "additionalProperties": False,

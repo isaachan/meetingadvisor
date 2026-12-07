@@ -130,3 +130,39 @@ class BotControlTests(unittest.TestCase):
         self.assertEqual(json.loads(row['payload'])['text'],'已获同意')
         self.assertEqual(self.store._db.execute(
             "SELECT state FROM outbox WHERE uuid='legacy-notice'").fetchone()[0],'cancelled')
+
+    def test_supervisor_operation_recovers_committed_effect_without_mode_switch(self):
+        self.store.put_supervisor_grant('ou_A', open_id='ou_A', enabled=True)
+        self.api.bot_control.enqueue({'operation_id': 'special-1', 'actor': 'ou_A',
+            'action': 'supervisor_join', 'arguments': {'meeting_no': '123456789'}})
+        original_finish = self.api.bot_control.control.finish
+        self.api.bot_control.control.finish = lambda *a, **k: None
+        self.api.bot_control.execute('special-1')
+        special = self.store.list_sessions()[0]
+        self.store.set_phase(special['session_id'], 'draining', now=101)
+        self.store.set_phase(special['session_id'], 'ended', now=102)
+        self.store.put_supervisor_grant('ou_A', open_id='ou_A', enabled=False)
+        self.api.bot_control.control.finish = original_finish
+        self.api.bot_control.execute('special-1')
+        self.assertEqual(len(self.store.list_sessions_all()), 1)
+        result = json.loads(self.control.operation('special-1')['result'])['result']
+        self.assertIs(result['is_supervisor_session'], True)
+        self.assertEqual(result['phase'], 'ended')
+        self.assertNotIn('recorder_command_args', result)
+
+    def test_operation_id_conflicts_when_mode_changes(self):
+        self.enqueue_join()
+        with self.assertRaises(ApiError) as caught:
+            self.api.bot_control.enqueue({'operation_id': 'join-1', 'actor': 'ou_A',
+                'action': 'supervisor_join', 'arguments': {'meeting_no': '123456789'}})
+        self.assertEqual(caught.exception.code, 'operation_conflict')
+
+    def test_supervisor_end_requires_existing_supervisor_target(self):
+        self.enqueue_join()
+        self.api.bot_control.execute('join-1')
+        normal = self.store.list_sessions()[0]
+        for identifier, sid in (('wrong-mode', normal['session_id']), ('missing', 's-missing')):
+            self.api.bot_control.enqueue({'operation_id': identifier, 'actor': 'ou_A',
+                'action': 'supervisor_end', 'arguments': {'session_id': sid}})
+            self.assertEqual(self.api.bot_control.execute(identifier)['state'], 'failed')
+        self.assertEqual(self.store.require_session(normal['session_id'])['phase'], 'running')

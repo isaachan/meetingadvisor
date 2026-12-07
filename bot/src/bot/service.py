@@ -16,6 +16,7 @@ from meeting_shared.jsonlog import log_context
 from .model import ModelUnavailable
 from .render import DeliveryRejected, OutboundMessage, escape_md, meeting_header
 from .runtime import DialogueStore, ExpiredAction
+from . import supervisor_mode
 
 LOG = logging.getLogger(__name__)
 PHASES = {
@@ -33,7 +34,7 @@ STATES = {
     "subscriber_cancelled": "已取消",
     "revoked": "已撤销",
 }
-WRITES = {"join", "end", "subscribe", "approve", "deny", "revoke", "unsubscribe"}
+WRITES = {"join", "end", "subscribe", "approve", "deny", "revoke", "unsubscribe"} | supervisor_mode.WRITES
 SILENT_NOTIFICATIONS = {"session.draining"}
 STOP_CONFIRM_TITLE = "确认停止会参谋"
 STOP_CONFIRM_TEXT = "将停止会参谋，订阅者不再收到回答。"
@@ -44,7 +45,8 @@ ERRORS = {
     "stale_card": "会议场次或服务状态已经变化，请刷新后重新选择。",
     "outside_window": "请在会议开始前后开启会参谋；即时会议请先进入飞书会议。",
     "not_organizer": "你不是这场会议的组织者或主持人。",
-    "not_supervisor": "只有组织者、主持人或获授权的参会者可以开启会参谋。",
+    "not_supervisor": "你尚未获授权使用 Supervisor 模式，请联系管理员。",
+    "subscription_not_supported": "Supervisor 会话不支持订阅，请订阅正常会议会话。",
     "not_owner": "只有这场会参谋会议的负责人可以操作。",
     "not_invited": "你不在这场会议的邀请名单中。",
     "not_in_meeting": "请先进入飞书会议，再开启会参谋。",
@@ -297,24 +299,33 @@ class BotService:
             ), None
         if name in ("help", "explain"):
             return view("会参谋", intent.reply or "选择下面的功能开始。"), None
-        if name in ("meetings", "status", "subscriptions"):
+        if name in ("meetings", "status", "subscriptions", supervisor_mode.STATUS):
             return self._dispatch(
                 task, name, {"filters": intent.filters} if name == "meetings" else {}
             )
         if intent.meeting_ref:
             raw = json.loads(task["input"])["text"]
-            if intent.meeting_ref not in raw or name not in ("join", "subscribe"):
+            if intent.meeting_ref not in raw or name not in ("join", "subscribe", "end", supervisor_mode.JOIN, supervisor_mode.END):
                 return plain("请选择会议", "请从会议列表选择要操作的场次。"), None
             try:
                 no, password = parse_meeting_reference(intent.meeting_ref)
             except CommandError:
                 return plain("会议引用无效", "请提供完整会议链接或 9 位会议号。"), None
+            if name in ("end", supervisor_mode.END):
+                getter = (self.advisor.list_supervisor_sessions if name == supervisor_mode.END
+                          else self.advisor.list_sessions)
+                targets = [s for s in getter(task["actor"]).get("sessions", [])
+                           if s["meeting_no"] == no and s["phase"] in ("running", "paused")]
+                if len(targets) == 1:
+                    return self._dispatch(task, name, {"session_id": targets[0]["session_id"]})
+                return (supervisor_mode.sessions(self, task) if name == supervisor_mode.END
+                        else self._status(task))
             return self._dispatch(
                 task,
                 name,
                 {
                     "meeting_no": no,
-                    **({"password": password} if name == "join" else {}),
+                    **({"password": password} if name in ("join", supervisor_mode.JOIN) else {}),
                 },
             )
         items = snapshot.get("items", [])
@@ -326,6 +337,10 @@ class BotService:
                 arguments = arguments[name]
             return self._dispatch(task, name, arguments)
         # Never pick the newest request or guess a target from a stale/missing snapshot.
+        if name == supervisor_mode.JOIN:
+            return supervisor_mode.meetings(self, task, {"filters": intent.filters})
+        if name == supervisor_mode.END:
+            return supervisor_mode.sessions(self, task)
         if name in ("join", "subscribe"):
             return self._meetings(task, {"filters": intent.filters, "choose": name})
         if name in ("end", "approve", "deny", "revoke"):
@@ -346,12 +361,16 @@ class BotService:
                 ), None
             # Joining completes almost immediately, so the transient ack would be
             # immediately followed by the result and only add confusion.
-            if name == "join":
+            if name in ("join", supervisor_mode.JOIN):
                 return None, None
             return plain(
                 "正在处理",
                 "已接收操作，完成后会通知你，无需重复提交。",
             ), None
+        if name == supervisor_mode.STATUS:
+            return supervisor_mode.sessions(self, task)
+        if name == supervisor_mode.MEETINGS:
+            return supervisor_mode.meetings(self, task, args)
         if name == "meetings":
             return self._meetings(task, args)
         if name == "status":
@@ -368,7 +387,7 @@ class BotService:
         sessions = {
             s["instance_key"]: s
             for s in self.advisor.list_sessions(task["actor"]).get("sessions", [])
-            if s.get("instance_key")
+            if s.get("instance_key") and not s.get("is_supervisor_session", False)
         }
         filters = args.get("filters", {})
         rows = [
@@ -471,6 +490,10 @@ class BotService:
     def _status(self, task):
         actor = task["actor"]
         sessions = self.advisor.list_sessions(actor).get("sessions", [])
+        return self._session_status(task, sessions)
+
+    def _session_status(self, task, sessions, *, end_action="end", title="当前状态",
+                        include_subscriptions=True, actions=None, stop_confirm_text=STOP_CONFIRM_TEXT):
         items, targets = [], []
         for session in sessions:
             status = self.advisor.session_status(session["session_id"])
@@ -483,11 +506,11 @@ class BotService:
                 [
                     action(
                         "停止会参谋",
-                        "end",
+                        end_action,
                         args,
                         danger=True,
                         confirm_title=STOP_CONFIRM_TITLE,
-                        confirm_text=STOP_CONFIRM_TEXT,
+                        confirm_text=stop_confirm_text,
                     )
                 ]
                 if status["phase"] in ("running", "paused")
@@ -495,7 +518,7 @@ class BotService:
             )
             items.append(
                 {
-                    "text": meeting_header(session["title"], session["meeting_no"])
+                    "text": supervisor_mode.session_header(session)
                     + "\n"
                     + PHASES.get(status["phase"], "状态未知")
                     + "\n"
@@ -508,10 +531,10 @@ class BotService:
                     "id": sid,
                     "label": session["title"],
                     "arguments": args,
-                    "allowed": ["end"],
+                    "allowed": [end_action],
                 }
             )
-            for sub in status.get("subscriptions", []):
+            for sub in (status.get("subscriptions", []) if include_subscriptions else []):
                 state = sub["state"]
                 number = sub["request_no"]
                 if state not in ("requested", "approved"):
@@ -544,7 +567,7 @@ class BotService:
                     }
                 )
         return view(
-            "当前状态", "" if items else "当前没有进行中的会参谋会话。", items=items
+            title, "" if items else "当前没有进行中的会参谋会话。", items=items, actions=actions
         ), {"items": targets}
 
     def _subscriptions(self, task):
@@ -620,12 +643,16 @@ class BotService:
             name = payload["action"]
             if kind != "operation.succeeded":
                 error = payload.get("error", {})
-                return self._error_view(
-                    error.get("code", ""),
-                    error,
-                    resume={"action": name, "arguments": payload.get("arguments", {})},
-                )
+                card = self._error_view(
+                    error.get("code", ""), error,
+                    resume={"action": name, "arguments": payload.get("arguments", {})})
+                if name in supervisor_mode.WRITES:
+                    arguments = payload.get("arguments", {})
+                    target = arguments.get("meeting_no") or arguments.get("session_id", "")
+                    card["text"] = "[Supervisor] " + escape_md(target) + "\n" + card["text"]
+                return card
             result = payload.get("result", {})
+            name = {supervisor_mode.JOIN: "join", supervisor_mode.END: "end"}.get(str(name), str(name))
             text = {
                 "join": "已入会，会参谋会话已建立。请确保会参谋客户端已开启；采集状态请查看当前状态。",
                 "end": "已接收停止请求，收尾完成后会另行通知。",
@@ -659,6 +686,9 @@ class BotService:
                 )
             if name == "end" and result.get("phase") == "ended":
                 text = "会参谋已停止。"
+            if result.get("is_supervisor_session"):
+                text = supervisor_mode.session_header(result, markdown=False) + "\n" + text.replace(
+                    "当前状态", "Supervisor 会话")
             return plain("入会成功" if name == "join" else "操作结果", text)
         if kind == "subscription.requested":
             args = {"request_no": payload["request_no"]}
@@ -692,9 +722,7 @@ class BotService:
         }
         return plain(
             labels.get(kind, "会参谋通知"),
-            meeting_header(
-                payload.get("title"), payload.get("meeting_no", ""), markdown=False
-            )
+            supervisor_mode.session_header(payload, markdown=False)
             + "\n"
             + payload.get("text", reason.get(payload.get("reason"), "状态已更新。")),
         )
@@ -749,6 +777,14 @@ class BotService:
         if not result:
             return
         actions = []
+        if name == supervisor_mode.JOIN:
+            if result.get("session_id") and result.get("phase") in ("running", "paused"):
+                item["actions"] = [action("离开 Supervisor", supervisor_mode.END,
+                    {"session_id": result["session_id"]}, danger=True,
+                    confirm_title=STOP_CONFIRM_TITLE, confirm_text="将停止这场 Supervisor 会话。")]
+            return
+        if name == supervisor_mode.END:
+            return
         if name == "join" and result.get("session_id") and result.get(
             "phase", "running"
         ) in ("running", "paused"):
@@ -806,7 +842,7 @@ class BotService:
         text = payload.get("text", "")
         if row.get("kind") == "reply" and row.get("meeting_no"):
             text = (
-                meeting_header(row.get("title"), row["meeting_no"]) + "\n\n" + text
+                supervisor_mode.session_header(row) + "\n\n" + text
             )
         try:
             self.advisor.outbox_result(row["uuid"], "sending")

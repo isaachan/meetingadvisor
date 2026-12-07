@@ -77,6 +77,9 @@ class AdvisorClient:
     def list_sessions(self, owner_open_id):
         return self._call("GET", f"/sessions?owner_open_id={owner_open_id}")
 
+    def list_supervisor_sessions(self, owner_open_id):
+        return self._call("GET", f"/supervisor/sessions?owner_open_id={owner_open_id}")
+
     def session_status(self, session_id):
         return self._call("GET", f"/sessions/{session_id}/status")
 

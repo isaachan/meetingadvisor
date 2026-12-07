@@ -106,7 +106,10 @@
     <div class="toolbar">
       <label><input type="checkbox" id="auto-refresh" checked>自动刷新（5s）</label>
       <button class="btn" id="refresh">立即刷新</button>
-      <span id="session-count"></span>
+      <select id="session-mode" aria-label="会话模式" onchange="loadSessions(false)">
+            <option value="all">全部模式</option><option value="normal">正常会议</option>
+            <option value="supervisor">Supervisor</option></select>
+          <span id="session-count"></span>
     </div>
     <table>
       <thead><tr>
@@ -200,7 +203,9 @@ async function loadSessions(manual) {
     return;
   }
   setAdvisor(true);
-  const rows = data.sessions || [];
+  const mode = $('session-mode').value;
+  const rows = (data.sessions || []).filter(s => mode === 'all' ||
+    Boolean(s.is_supervisor_session) === (mode === 'supervisor'));
   $('session-count').textContent = `共 ${rows.length} 个会话`;
   const tbody = $('session-rows');
   tbody.innerHTML = '';
@@ -215,7 +220,7 @@ async function loadSessions(manual) {
     tr.innerHTML =
       `<td class="mono">${s.session_id}</td>` +
       `<td class="mono">${s.meeting_no || '—'}</td>` +
-      `<td class="title">${escapeHtml(s.title || '')}</td>` +
+      `<td class="title">${s.is_supervisor_session ? '[Supervisor] ' : ''}${escapeHtml(s.title || '')}</td>` +
       `<td><span class="badge ${s.phase}">${s.phase}</span></td>` +
       ownerCell(s) +
       organizerCell(s) +

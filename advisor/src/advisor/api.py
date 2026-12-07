@@ -442,12 +442,18 @@ class AdvisorApi:
         if owner != session['owner_open_id']:
             raise ApiError(409, 'not_owner', 'only the organizer may end this session')
         if session['phase'] in ('ended', 'draining'):
-            return {'session_id': session_id, 'phase': session['phase']}
+            return self._end_response(session)
         updated = self.store.set_phase(session_id, 'draining', now=self.clock(),
                                        drain_deadline_at=self.clock() + self.drain_deadline_s)
         assert updated is not None
         LOG.info('session ending: session=%s -> draining (owner=%s)', session_id, owner)
-        return {'session_id': session_id, 'phase': updated['phase']}
+        return self._end_response(updated)
+
+    @staticmethod
+    def _end_response(session):
+        return {key: session[key] for key in ('session_id', 'phase', 'title', 'meeting_no',
+                                              'started_at')} | {
+            'is_supervisor_session': bool(session['is_supervisor_session'])}
 
     # -- supervisor grants (CONTRACT_ADVISOR_API §9.3/§9.4) --------------------
 
@@ -555,6 +561,7 @@ class AdvisorApi:
                     for r in reversed(by_session.get(s['session_id'], []))]
             items.append({'session_id': s['session_id'],
                           'owner_open_id': s['owner_open_id'],
+                          'is_supervisor_session': bool(s['is_supervisor_session']),
                           'owner_name': owner.get('name'),
                           'owner_email': owner.get('email'),
                           'organizer_open_id': s.get('organizer_open_id'),
@@ -577,7 +584,7 @@ class AdvisorApi:
         except StorageError:
             raise ApiError(404, 'not_found', 'unknown session') from None
         if session['phase'] in ('draining', 'ended'):
-            return {'session_id': session_id, 'phase': session['phase']}
+            return self._end_response(session)
         updated = self.store.set_phase(session_id, 'draining', now=self.clock(),
                                        drain_deadline_at=self.clock() + self.drain_deadline_s)
         assert updated is not None
@@ -692,6 +699,7 @@ class AdvisorApi:
                           'session_id': r['session_id'],
                           'title': r['title'],
                           'meeting_no': r['meeting_no'],
+                          'is_supervisor_session': bool(r['is_supervisor_session']),
                           'payload': {'text': r['content'],
                                       'format': 'markdown' if r['kind'] == 'reply' else 'text'},
                           'created_at': r['created_ns'],

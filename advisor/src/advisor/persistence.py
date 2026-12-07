@@ -705,7 +705,7 @@ class ReplyOutboxRepository:
     def pending_im_rows(self, *, limit: int) -> list[dict]:
         return [dict(row) for row in self.connection.execute(
             'SELECT o.uuid,o.session_id,o.kind,o.content,o.channel,o.recipient_id,'
-            'o.created_ns,0 AS attempts,s.title,s.meeting_no FROM outbox o '
+            'o.created_ns,0 AS attempts,s.title,s.meeting_no,s.is_supervisor_session FROM outbox o '
             'JOIN sessions s ON s.session_id=o.session_id '
             "WHERE o.kind IN ('reply','subscription_notice') AND o.channel='im' "
             "AND o.state='pending' ORDER BY o.created_ns LIMIT ?", (limit,))]

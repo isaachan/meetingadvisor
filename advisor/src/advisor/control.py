@@ -19,7 +19,7 @@ SCHEMA = (
     'CREATE INDEX IF NOT EXISTS bot_notifications_pending '
     'ON bot_notifications(state,created_at)',
 )
-ACTIONS = {'join', 'end', 'subscribe', 'approve', 'deny', 'revoke', 'unsubscribe'}
+ACTIONS = {'supervisor_join', 'supervisor_end', 'join', 'end', 'subscribe', 'approve', 'deny', 'revoke', 'unsubscribe'}
 
 
 def emit(tx, kind, recipients, payload, *, session_id=None, event_id=None, now=None):
@@ -48,7 +48,10 @@ def session_event(tx, session_id, phase, *, reason='', now=None):
     emit(tx, 'session.' + phase, recipients, {
         'session_id': session_id, 'meeting_no': session['meeting_no'],
         'title': session['title'], 'phase': session['phase'], 'reason': reason,
-        'owner_open_id': session['owner_open_id']}, session_id=session_id, now=now)
+        'owner_open_id': session['owner_open_id'],
+        'is_supervisor_session': bool(session['is_supervisor_session']),
+        'started_at': session['started_at'],
+        'meeting_instance_key': session['meeting_instance_key']}, session_id=session_id, now=now)
 
 
 class ControlPlane:

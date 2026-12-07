@@ -252,6 +252,8 @@ class DialogueStore:
                 raise ExpiredAction("按钮无效，请刷新卡片。")
             # Writes reuse one durable operation ID across double clicks/event redelivery.
             write = action["action"] in (
+                "supervisor_join",
+                "supervisor_end",
                 "join",
                 "end",
                 "subscribe",
@@ -262,6 +264,8 @@ class DialogueStore:
             )
             if action["action"] == "resume":
                 write = action.get("arguments", {}).get("action") in (
+                    "supervisor_join",
+                    "supervisor_end",
                     "join",
                     "end",
                     "subscribe",

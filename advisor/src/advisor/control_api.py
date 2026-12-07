@@ -20,6 +20,8 @@ class BotControlApi:
             action = body.get('action')
             allowed = {
                 'join': {'meeting_no', 'password', 'instance_key'},
+                'supervisor_join': {'meeting_no', 'password', 'instance_key'},
+                'supervisor_end': {'session_id'},
                 'subscribe': {'meeting_no', 'session_id', 'instance_key'}, 'end': {'session_id'},
                 'approve': {'request_no'}, 'deny': {'request_no'},
                 'revoke': {'request_no'}, 'unsubscribe': {'request_no'},
@@ -28,11 +30,11 @@ class BotControlApi:
                     or set(args) - allowed[action]
                     or len(json.dumps(args)) > 4096):
                 raise ValueError('invalid arguments')
-            if action in ('join', 'subscribe'):
+            if action in ('join', 'supervisor_join', 'subscribe'):
                 number = args.get('meeting_no')
                 if not isinstance(number, str) or not number.isascii() or not number.isdigit() or len(number) != 9:
                     raise ValueError('invalid meeting number')
-            elif action == 'end':
+            elif action in ('end', 'supervisor_end'):
                 if not isinstance(args.get('session_id'), str) or not args['session_id']:
                     raise ValueError('missing session')
             elif type(args.get('request_no')) is not int or args['request_no'] <= 0:
@@ -59,7 +61,7 @@ class BotControlApi:
             try:
                 if row['effect']:
                     result = json.loads(row['effect'])
-                    if row['action'] == 'join':
+                    if row['action'] in ('join', 'supervisor_join'):
                         result = self.api._session_response(
                             self.api.store.require_session(result['session_id']), existing=True)
                 elif self.api.clock() - row['created_at'] > 600:
@@ -82,8 +84,10 @@ class BotControlApi:
         actor, action = row['actor'], row['action']
         args = json.loads(row['arguments'])
         op = row['operation_id']
-        if action == 'join':
-            return self.api.create_session({'owner_open_id': actor,
+        if action in ('join', 'supervisor_join'):
+            create = (self.api.supervisor_sessions.create if action == 'supervisor_join'
+                      else self.api.create_session)
+            return create({'owner_open_id': actor,
                 'meeting_ref': {'no': args['meeting_no'], 'password': args.get('password', ''),
                                 'instance_key': args.get('instance_key')},
                 '_bot_operation_id': op})
@@ -92,7 +96,11 @@ class BotControlApi:
                 'meeting_no': args['meeting_no'], 'session_id': args.get('session_id'),
                 'instance_key':args.get('instance_key'),
                 '_bot_operation_id': op})
-        if action == 'end':
+        if action in ('end', 'supervisor_end'):
+            if action == 'supervisor_end' and not self.api.session_status(
+                    args['session_id'])['is_supervisor_session']:
+                from .api import ApiError
+                raise ApiError(409, 'invalid_state', 'target is not a supervisor session')
             result = self.api.end_session(args['session_id'], {'owner_open_id': actor})
         elif action in ('approve', 'deny'):
             result = self.api.decide_subscription(args['request_no'],
