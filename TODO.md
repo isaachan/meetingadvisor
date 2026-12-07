@@ -1,6 +1,6 @@
 # 待办
 
-- [ ] **T39 · Supervisor session 使用模式隔离**（2026-12-07 立项，方案已确认，待实施）：按 session 模式而非账号分离小C；新增 `is_supervisor_session`（历史全部 `false`），独立授权与自然语言启动入口，不支持订阅、不占正常会议／人员名额、不计入正式业务统计；允许同账号正常 session 与多个 supervisor session 并存，同 owner 同实例同模式重复创建幂等。特殊能力由可选包承载，共享 advisor 引擎，支持移除包后正常业务与历史收尾。详见 [方案、实施拆分与验收矩阵](docs/plans/SUPERVISOR_SESSION_ISOLATION.md)，含独立客户端仓多机协同与 VC 绑定核查。本轮仅记录文档，未实施。
+- [ ] **T39 · Supervisor session 使用模式隔离**（2026-12-07 立项，方案已确认，待实施）：按 session 模式而非账号分离小C；新增 `is_supervisor_session`（历史全部 `false`），独立授权与自然语言启动入口，不支持订阅、不占正常会议／人员名额、不计入正式业务统计；服务端允许同账号正常 session 与多个 supervisor session 并存，同 owner 同实例同模式重复创建幂等。Supervisor 逻辑集中组织、共享 advisor 引擎，“可选包”仅为低耦合的比喻，不要求独立发行或卸载。客户端本期不更新，保留只能支持一个 session 的现状，多机选会留待未来实际需求。详见 [方案、实施拆分与验收矩阵](docs/plans/SUPERVISOR_SESSION_ISOLATION.md)，含服务端并发、现有客户端兼容与 VC 绑定核查。当前仅记录文档，未实施。
 
 - [x] **T38 · NSDP 凭据按钮文案调整**（2026-12-07 完成）：授权卡片的「提交版本计划凭据」改为「提交NSDP凭据」，同步 bot 单测与集成测试断言。仅文案变更。
 
