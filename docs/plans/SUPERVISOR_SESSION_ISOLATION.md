@@ -310,7 +310,7 @@ GUI 响应新增模式 boolean，保留全部本人候选和 running／paused／
 ### SS-08 实施记录与最终验收
 
 - 完成真实本地 HTTP／WS 进程链路：未授权自称 supervisor 拒绝；授权卡片跨 Bot 重启续接，双击不重复建会；同账号两种模式同场并存；正常订阅及审批仅影响正常 session；两路音频产生独立回答，supervisor IM 仅 owner；结束 supervisor 不结束正常会话；正式聚合排除 true，名单变更不改变结果。
-- 补充跨连接同时创建正常及多个 supervisor 的事务去重、paused 复用、全部未结束阶段恢复、同 owner 暂停／恢复／空闲时钟隔离、明确快照目标优先于歧义会议号的回归。
+- 补充跨连接同时创建正常及多个 supervisor 的事务去重、paused 复用、全部未结束阶段恢复、同 owner 暂停／恢复／空闲时钟隔离、快照目标与消息会议号一致时用于消歧的回归（优先级规则见 T39.2）。
 - VC 绑定同时支持跨账号日历 ID／事件 ID 不同的引用；多候选详情查询共享既有单次观测超时预算，未检查完的候选一律 unknown，避免候选数量放大阻塞时间。
 - 新专用创建入口要求匹配的幂等指纹，旧 NULL 指纹缓存不能跨模式重放；普通历史缓存兼容不变。已删除 owner+会议号快速复用与全局同号冲突的废弃方法。
 - 最终全量：advisor 364、bot 80、auth 58、stt-server 48、llm-gateway 98、admin-site 58、prompt-studio 127、shared 7、harness 47、scripts 19、integration 46，共 952 项；通过，gateway 的 5 项真实模型 opt-in 和 integration 的 2 项 Linux 日志平台条件测试沿用环境跳过。
@@ -337,3 +337,9 @@ GUI 响应新增模式 boolean，保留全部本人候选和 running／paused／
 - 原因：`create_session` 对 supervisor 模式跳过 `find_binding`，改期改变实例键后同 owner 新建第二个会话，随后两者又被 VC 冲突保护阻止绑定。
 - 修复：`find_binding` 支持模式作用域——正常模式匹配所有 owner 的正常会话（规则不变），supervisor 仅匹配请求者自己的 supervisor 会话。复用改期会话时把实例键更新为新场次（新键被同作用域未结束会话占用时保留原键），使复用后的会话及同场其他会话仍可绑定 VC；未放宽 VC 冲突检查。
 - 回归：running／paused 改期复用并跟随新场次、不同 owner 与不同模式互不误复用、新键被占用时保留原键、复用后 supervisor 与同场正常会话都能绑定同一 VC（`test_session_modes.py`、`test_meeting_observer.py`、`test_api.py`）。
+
+### T39.2 快照 target 覆盖消息中的明确会议号
+
+- 原因：SS-05 把快照 target 的执行提到会议引用解析之前，过期 target 会盖过当前消息里的会议号，影响正常 join／subscribe。
+- 规则（程序校验，不依赖 prompt）：当前消息有明确会议号时，target 仅在会议号一致时用于进一步定位（同号多场可消歧）；不一致或无法确认会议号时忽略 target，按当前消息处理。仅有 session ID 的结束类 target 先经 `session_status` 查询会议号再比较（advisor 不可达时按既有语义重试，不猜测）；状态卡、我的订阅的 target 现携带 `meeting_no`，避免额外查询。
+- 回归：join／supervisor_join 的过期 target 让位于会议号、同号多场用一致 target 消歧、end／supervisor_end 的 target 与会议号不一致时改按会议号定位、仅有 session ID 的旧快照经查询比较、查询不可达时重试、订阅审批 target 与会议号一致性（`bot/tests/test_service.py`、`test_supervisor_mode.py`）。

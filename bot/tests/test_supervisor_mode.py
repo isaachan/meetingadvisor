@@ -109,3 +109,17 @@ class SupervisorDialogueTests(unittest.TestCase):
         self.say(Intent('supervisor_end', target_id='s-special-two', meeting_ref='123456789'),
                  '停止 123456789 的第二个 Supervisor 会话')
         self.assertEqual(self.advisor.calls[-1][2:], ('supervisor_end', {'session_id': 's-special-two'}))
+
+    def test_explicit_number_outranks_a_stale_supervisor_target(self):
+        self.say(Intent('supervisor_join'))
+        self.say(Intent('supervisor_join', target_id='occurrence-0', meeting_ref='123456795'),
+                 '以 Supervisor 身份上线 123456795')
+        self.assertEqual(self.advisor.calls[-1][2:],
+                         ('supervisor_join', {'meeting_no': '123456795', 'password': ''}))
+
+    def test_supervisor_end_target_of_another_number_falls_back_to_that_number(self):
+        self.say(Intent('supervisor_status'))
+        card = self.say(Intent('supervisor_end', target_id='s-special-one', meeting_ref='999999999'),
+                        '停止 999999999 的 Supervisor 会话')
+        self.assertEqual(self.advisor.calls, [])
+        self.assertEqual(len(card.view['items']), 1)

@@ -35,6 +35,7 @@ STATES = {
     "revoked": "已撤销",
 }
 WRITES = {"join", "end", "subscribe", "approve", "deny", "revoke", "unsubscribe"} | supervisor_mode.WRITES
+REFERENCE_ACTIONS = ("join", "subscribe", "end", supervisor_mode.JOIN, supervisor_mode.END)
 SILENT_NOTIFICATIONS = {"session.draining"}
 STOP_CONFIRM_TITLE = "确认停止会参谋"
 STOP_CONFIRM_TEXT = "将停止会参谋，订阅者不再收到回答。"
@@ -305,20 +306,29 @@ class BotService:
             )
         items = snapshot.get("items", [])
         target = next((i for i in items if i["id"] == intent.target_id), None)
+        reference = None
+        if intent.meeting_ref:
+            raw = json.loads(task["input"])["text"]
+            if intent.meeting_ref not in raw:
+                return plain("请选择会议", "请从会议列表选择要操作的场次。"), None
+            try:
+                reference = parse_meeting_reference(intent.meeting_ref)
+            except CommandError:
+                return plain("会议引用无效", "请提供完整会议链接或 9 位会议号。"), None
+            # The explicit number in this message outranks a stale snapshot
+            # target; a target for the same number still disambiguates.
+            if target and self._target_meeting_no(target, name) != reference[0]:
+                target = None
         if target and name in target.get("allowed", []):
             # Snapshots written before per-action arguments carried one flat dict.
             arguments = target.get("arguments") or {}
             if isinstance(arguments, dict) and name in arguments:
                 arguments = arguments[name]
             return self._dispatch(task, name, arguments)
-        if intent.meeting_ref:
-            raw = json.loads(task["input"])["text"]
-            if intent.meeting_ref not in raw or name not in ("join", "subscribe", "end", supervisor_mode.JOIN, supervisor_mode.END):
+        if reference is not None:
+            if name not in REFERENCE_ACTIONS:
                 return plain("请选择会议", "请从会议列表选择要操作的场次。"), None
-            try:
-                no, password = parse_meeting_reference(intent.meeting_ref)
-            except CommandError:
-                return plain("会议引用无效", "请提供完整会议链接或 9 位会议号。"), None
+            no, password = reference
             if name in ("end", supervisor_mode.END):
                 getter = (self.advisor.list_supervisor_sessions if name == supervisor_mode.END
                           else self.advisor.list_sessions)
@@ -346,6 +356,27 @@ class BotService:
         if name in ("end", "approve", "deny", "revoke"):
             return self._status(task)
         return self._subscriptions(task)
+
+    def _target_meeting_no(self, target, name):
+        """Meeting number a snapshot target refers to, or None when unknown."""
+        arguments = target.get("arguments") or {}
+        if isinstance(arguments, dict):
+            scoped = arguments.get(name)
+            if isinstance(scoped, dict):
+                arguments = scoped
+            if arguments.get("meeting_no"):
+                return arguments["meeting_no"]
+        if target.get("meeting_no"):
+            return target["meeting_no"]
+        identifier = arguments.get("session_id") if isinstance(arguments, dict) else None
+        if identifier:
+            try:
+                return self.advisor.session_status(identifier).get("meeting_no")
+            except AdvisorApiError as exc:
+                if exc.code == "advisor_unreachable":
+                    raise
+                return None
+        return None
 
     def _dispatch(self, task, name, args):
         if name in WRITES:
@@ -530,6 +561,7 @@ class BotService:
                 {
                     "id": sid,
                     "label": session["title"],
+                    "meeting_no": session.get("meeting_no"),
                     "arguments": args,
                     "allowed": [end_action],
                 }
@@ -560,6 +592,7 @@ class BotService:
                     {
                         "id": f"subscription:{number}",
                         "label": label,
+                        "meeting_no": session.get("meeting_no"),
                         "arguments": args,
                         "allowed": ["approve", "deny"]
                         if state == "requested"
@@ -595,6 +628,7 @@ class BotService:
                 {
                     "id": f"subscription:{row['request_no']}",
                     "label": row.get("title", ""),
+                    "meeting_no": row.get("meeting_no"),
                     "arguments": args,
                     "allowed": ["unsubscribe"],
                 }

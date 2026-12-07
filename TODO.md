@@ -4,7 +4,7 @@
 
 - [x] **T39.1 · 回归：supervisor 会话改期后重入产生重复会话**（2026-12-08 完成）：`store.create_session` 对 supervisor 模式跳过 `find_binding`，改期改变实例键后同 owner 会新建第二个会话，随后两者又被 VC 冲突保护阻止绑定。修复：`find_binding` 支持模式作用域（正常模式规则不变，supervisor 增加 owner 限制）；复用改期会话时实例键跟随新场次（新键被同作用域未结束会话占用时保留原键），使复用后的会话及同场其他会话仍可绑定 VC，未放宽 VC 冲突检查。回归覆盖 running／paused 改期复用、不同 owner 与不同模式互不误复用、新键被占用、复用后 supervisor 与同场正常会话绑定同一 VC。全量 957 项通过，ruff／pyright 通过。
 
-- [ ] **T39.2 · 回归：bot 快照 target 覆盖消息中的明确会议号**（2026-12-08 立项）：`_intent` 先执行快照 target 再解析会议引用，过期 target 会盖过当前消息的会议号，影响正常 join／subscribe。修法由程序校验：消息有明确会议号时，target 仅在会议号一致时用于进一步定位（同号多场可消歧），不一致按当前消息处理；仅有 session ID 的结束类 target 先查询对应会议号再比较。
+- [x] **T39.2 · 回归：bot 快照 target 覆盖消息中的明确会议号**（2026-12-08 完成）：`_intent` 先执行快照 target 再解析会议引用，过期 target 会盖过当前消息的会议号，影响正常 join／subscribe。修复由程序校验：消息有明确会议号时，target 仅在会议号一致时用于进一步定位（同号多场可消歧），不一致或无法确认时按当前消息处理；仅有 session ID 的结束类 target 先经 `session_status` 查询会议号再比较（advisor 不可达时重试），状态卡与我的订阅的 target 携带 `meeting_no`。回归覆盖 join／supervisor_join、end／supervisor_end、旧快照查询、查询不可达重试与订阅审批一致性。全量 965 项通过，ruff／pyright 通过。
 
 - [ ] **T39.3 · 一致性：重新授权通知带模式标识；Bot 结束动作模式对称校验**（2026-12-08 立项）：`insert_owner_notice` 的 payload 补 `is_supervisor_session`，与回答、生命周期通知一致；`end` 与 `supervisor_end` 都校验目标模式，底层按 session ID＋owner 结束的通用 API 继续共享。
 

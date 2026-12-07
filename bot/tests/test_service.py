@@ -231,6 +231,85 @@ class BotServiceTests(unittest.TestCase):
         self.assertEqual(self.advisor.calls[-1][3]["instance_key"], "occurrence-1")
         self.assertEqual(self.model.calls[-1][2]["items"][1]["id"], "occurrence-1")
 
+    def test_explicit_meeting_number_outranks_a_stale_snapshot_target(self):
+        self.say()
+        self.model.intent = Intent("join", target_id="occurrence-0", meeting_ref="123456795")
+        self.say("上线 123456795")
+        self.assertEqual(self.advisor.calls[-1][2:],
+                         ("join", {"meeting_no": "123456795", "password": ""}))
+
+    def test_consistent_snapshot_target_disambiguates_the_explicit_number(self):
+        self.advisor.meetings[1]["meeting_no"] = "123456789"
+        self.say()
+        self.model.intent = Intent("join", target_id="occurrence-1", meeting_ref="123456789")
+        self.say("上线 123456789 的第二场")
+        self.assertEqual(self.advisor.calls[-1][2:],
+                         ("join", {"meeting_no": "123456789", "instance_key": "occurrence-1"}))
+
+    def test_end_target_of_another_meeting_yields_to_the_explicit_number(self):
+        self.advisor.sessions = [
+            {"session_id": "s-live", "title": "会议", "meeting_no": "111111111",
+             "phase": "running"},
+            {"session_id": "s-other", "title": "会议", "meeting_no": "222222222",
+             "phase": "running"},
+        ]
+        self.model.intent = Intent("status")
+        self.say("状态")
+        self.model.intent = Intent("end", target_id="s-live", meeting_ref="222222222")
+        self.say("结束 222222222")
+        self.assertEqual(self.advisor.calls[-1][2:], ("end", {"session_id": "s-other"}))
+        self.model.intent = Intent("end", target_id="s-live", meeting_ref="111111111")
+        self.say("结束 111111111")
+        self.assertEqual(self.advisor.calls[-1][2:], ("end", {"session_id": "s-live"}))
+
+    def test_session_only_target_is_checked_through_the_session_status(self):
+        self.advisor.sessions = [
+            {"session_id": "s-live", "title": "会议", "meeting_no": "111111111",
+             "phase": "running"}
+        ]
+        self.say()
+        scope = self.bot.scope("ou_A")
+        revision = self.store.context(scope)[2]
+        self.store.set_snapshot(scope, revision, {"items": [
+            {"id": "s-live", "arguments": {"session_id": "s-live"}, "allowed": ["end"]}]})
+        self.advisor.session_status = lambda identifier: {
+            "meeting_no": "111111111", "phase": "running", "sources": [], "subscriptions": []}
+        self.model.intent = Intent("end", target_id="s-live", meeting_ref="222222222")
+        self.say("结束 222222222")
+        self.assertEqual(self.advisor.calls, [])
+        self.model.intent = Intent("end", target_id="s-live", meeting_ref="111111111")
+        self.say("结束 111111111")
+        self.assertEqual(self.advisor.calls[-1][2:], ("end", {"session_id": "s-live"}))
+
+    def test_subscription_target_is_checked_against_the_explicit_number(self):
+        self.model.intent = Intent("status")
+        self.say("状态")
+        self.model.intent = Intent("approve", target_id="subscription:7", meeting_ref="999999999")
+        self.assertIn("请选择会议", self.say("同意 999999999 的订阅"))
+        self.assertEqual(self.advisor.calls, [])
+        self.model.intent = Intent("approve", target_id="subscription:7", meeting_ref="123456789")
+        self.say("同意 123456789 的订阅")
+        self.assertEqual(self.advisor.calls[-1][2:], ("approve", {"request_no": 7}))
+
+    def test_session_number_lookup_outage_retries_instead_of_guessing(self):
+        self.say()
+        scope = self.bot.scope("ou_A")
+        self.store.set_snapshot(scope, self.store.context(scope)[2], {"items": [
+            {"id": "s-live", "arguments": {"session_id": "s-live"}, "allowed": ["end"]}]})
+
+        def offline(identifier):
+            raise AdvisorApiError(503, "advisor_unreachable", "down")
+
+        self.advisor.session_status = offline
+        self.model.intent = Intent("end", target_id="s-live", meeting_ref="222222222")
+        replies = len(self.transport.replies)
+        self.bot.handle_message("ou_A", "结束 222222222", "message-outage")
+        self.assertTrue(self.bot.process_once())
+        self.assertEqual(self.advisor.calls, [])
+        self.assertEqual(len(self.transport.replies), replies)
+        self.assertEqual(self.store.db.execute(
+            "SELECT state FROM tasks WHERE task_id='message-outage'").fetchone()[0], "pending")
+
     def test_expired_snapshot_and_forged_model_target_show_selection(self):
         self.say()
         self.now = 701
