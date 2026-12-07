@@ -259,6 +259,27 @@ class SessionsFaceTests(GuiFaceBase):
         status, body = self.post('/gui/logout', {}, token)  # idempotent
         self.assertEqual((status, body), (200, {'ok': True}))
 
+    def test_discovery_preserves_all_modes_and_phase_specific_capture_arguments(self):
+        _, poll = self.login()
+        normal = self.create_session()
+        self.store.put_supervisor_grant('ou_A', open_id='ou_A', enabled=True)
+        special = self.api.supervisor_sessions.create({'owner_open_id': 'ou_A',
+            'meeting_ref': {'no': '123456789'}})
+        other = self.api.supervisor_sessions.create({'owner_open_id': 'ou_A',
+            'meeting_ref': {'no': '987654321'}})
+        self.store.apply_observation(special['session_id'], owner_presence='present', now=100)
+        self.store.apply_observation(special['session_id'], owner_presence='left', now=101)
+        self.store.set_phase(other['session_id'], 'draining', now=102)
+        _, body = self.get('/gui/sessions', poll['device_token'])
+        rows = {s['session_id']: s for s in body['sessions']}
+        self.assertEqual(set(rows), {normal['session_id'], special['session_id'], other['session_id']})
+        self.assertIs(rows[normal['session_id']]['is_supervisor_session'], False)
+        self.assertIs(rows[special['session_id']]['is_supervisor_session'], True)
+        self.assertIsNotNone(rows[normal['session_id']]['recorder_command_args'])
+        self.assertIsNone(rows[special['session_id']]['recorder_command_args'])
+        self.assertIsNone(rows[other['session_id']]['recorder_command_args'])
+        self.red_line(body)
+
 
 class GuiVersionGateTests(GuiFaceBase):
     GUI_POLICY = GuiPolicy('0.1.6')

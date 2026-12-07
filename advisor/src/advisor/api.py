@@ -803,7 +803,9 @@ class AdvisorApi:
                         'mic': False}
             items.append({'session_id': s['session_id'], 'meeting_no': s['meeting_no'],
                           'title': s['title'], 'phase': s['phase'],
-                          'started_at': s['started_at'], 'recorder_command_args': args})
+                          'started_at': s['started_at'],
+                          'is_supervisor_session': bool(s['is_supervisor_session']),
+                          'recorder_command_args': args})
         return {'user': {'open_id': device['open_id'], 'name': device['user_name'],
                          'email': device['user_email']}, 'sessions': items}
 

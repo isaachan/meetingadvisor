@@ -233,7 +233,7 @@ T39 是总任务，下列步骤实施时按依赖拆成可独立验证的任务�
 - [x] **SS-03 · 专属用例聚合**：移除正常建会的 supervisor fallback，建立独立授权及创建用例；聚合名单管理和准入逻辑，不引入独立发行包要求。
 - [x] **SS-04 · 查询与订阅边界**：正常列表、订阅发现、占位校验、模式内复用、VC 绑定与观测；禁止 supervisor 订阅，全量引擎恢复不漏会话。
 - [x] **SS-05 · Bot 及运维交互**：聚合专属意图处理、授权续接、多目标操作、带会议来源的结果、模式展示及名单管理。
-- [ ] **SS-06 · 服务端多 session 与现有客户端兼容**：验证同账号正常／多个 supervisor session 的服务端并存及 session 级绑定，回归现有客户端单 session API 行为；不修改客户端，不做多机现场验收。
+- [x] **SS-06 · 服务端多 session 与现有客户端兼容**：验证同账号正常／多个 supervisor session 的服务端并存及 session 级绑定，回归现有客户端单 session API 行为；不修改客户端，不做多机现场验收。
 - [ ] **SS-07 · 统计和文档收口**：正式指标统一过滤、快照口径、旧文档更新，明确历史 `false` 的含义。
 - [ ] **SS-08 · 集成与聚合效果验收**：完成下节服务端测试矩阵，回归正常单 session 使用链路；审查特殊逻辑是否集中、通用引擎是否保持角色无关。
 
@@ -294,3 +294,7 @@ Schema v16；两种模式的实例与 VC partial unique index 分离，superviso
 ### SS-05 实施记录
 
 Bot 新增 supervisor_join／supervisor_status／supervisor_end，专属选会和会话展示集中在 bot.supervisor_mode；授权卡片续接保留 action／instance，按钮写操作去重覆盖两种模式。普通会议卡片仅关联正常 session；多目标结束展示候选，明确会议号且唯一时执行。通知／回答带 Supervisor 与 session 来源，运维支持模式筛选。advisor 355、bot 79、其余模块及 integration 44 全部通过；三模块 ruff／pyright 通过。重构检查：共享状态卡片生成器支持专属调用，操作复用通用投递及生命周期，不复制推理链路。
+
+### SS-06 实施记录
+
+GUI 响应新增模式 boolean，保留全部本人候选和 running／paused／draining 的既有采集参数规则。新增进程级测试：同账号正常+两个 supervisor 与另一 owner 的同场 supervisor 并存，并发重复创建只生成一个；四路同时采集、跨会话 token 拒绝、正常 claims 仅一条、重启恢复全部会话、结束释放 claims。advisor 356、integration 45 及全部模块通过；ruff／pyright 通过。首次测试发送帧数低于既有 10 帧 ACK 节拍，已按原协议修正测试输入，未改采集实现。重构检查：无客户端协议重设计，无客户端仓库修改。
