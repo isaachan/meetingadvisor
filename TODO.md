@@ -1,6 +1,16 @@
 # 待办
 
-- [x] **T39 · Supervisor session 使用模式隔离**（2026-12-07 完成开发与本地自动化验收，未部署）：按 session 模式而非账号分离小C；新增 `is_supervisor_session`（历史全部 `false`），独立授权与自然语言启动入口，不支持订阅、不占正常会议／人员名额、不计入正式业务统计；服务端允许同账号正常 session 与多个 supervisor session 并存，同 owner 同实例同模式重复创建幂等。Supervisor 逻辑集中组织、共享 advisor 引擎，“可选包”仅为低耦合的比喻，不要求独立发行或卸载。客户端本期不更新，保留只能支持一个 session 的现状，多机选会留待未来实际需求。详见 [方案、实施拆分与验收矩阵](docs/plans/SUPERVISOR_SESSION_ISOLATION.md)，含服务端并发、现有客户端兼容与 VC 绑定核查。SS-01～SS-08 全部完成并分别提交；全量 952 项测试（含 integration 46，7 项按环境跳过）通过，ruff／pyright 与运维 JavaScript 语法检查通过。
+- [x] **T39 · Supervisor session 使用模式隔离**（2026-12-07 完成开发与本地自动化验收，未部署）：按 session 模式而非账号分离小C；新增 `is_supervisor_session`（历史全部 `false`），独立授权与自然语言启动入口，不支持订阅、不占正常会议／人员名额、不计入正式业务统计；服务端允许同账号正常 session 与多个 supervisor session 并存，同 owner 同实例同模式重复创建幂等。Supervisor 逻辑集中组织、共享 advisor 引擎，“可选包”仅为低耦合的比喻，不要求独立发行或卸载。客户端本期不更新，保留只能支持一个 session 的现状，多机选会留待未来实际需求。详见 [方案、实施拆分与验收矩阵](docs/plans/SUPERVISOR_SESSION_ISOLATION.md)，含服务端并发、现有客户端兼容与 VC 绑定核查。SS-01～SS-08 全部完成并分别提交；全量 952 项测试（含 integration 46，7 项按环境跳过）通过，ruff／pyright 与运维 JavaScript 语法检查通过。评审发现验收遗漏「改期后重入」「消息会议号与快照目标冲突」两个组合，跟进见 T39.1～T39.5。
+
+- [ ] **T39.1 · 回归：supervisor 会话改期后重入产生重复会话**（2026-12-08 立项）：`store.create_session` 对 supervisor 模式跳过 `find_binding`，改期改变实例键后同 owner 会新建第二个会话，随后两者又被 VC 冲突保护阻止绑定。修法：`find_binding` 支持模式作用域（正常模式规则不变，supervisor 增加 owner 限制），恢复正确复用，不放宽 VC 冲突检查。回归覆盖 running／paused 改期复用、不同 owner 与不同模式互不误复用、复用后的 VC 绑定。
+
+- [ ] **T39.2 · 回归：bot 快照 target 覆盖消息中的明确会议号**（2026-12-08 立项）：`_intent` 先执行快照 target 再解析会议引用，过期 target 会盖过当前消息的会议号，影响正常 join／subscribe。修法由程序校验：消息有明确会议号时，target 仅在会议号一致时用于进一步定位（同号多场可消歧），不一致按当前消息处理；仅有 session ID 的结束类 target 先查询对应会议号再比较。
+
+- [ ] **T39.3 · 一致性：重新授权通知带模式标识；Bot 结束动作模式对称校验**（2026-12-08 立项）：`insert_owner_notice` 的 payload 补 `is_supervisor_session`，与回答、生命周期通知一致；`end` 与 `supervisor_end` 都校验目标模式，底层按 session ID＋owner 结束的通用 API 继续共享。
+
+- [ ] **T39.4 · 上线准备：现有 supervisor 使用者迁移说明与真实模型路由验收**（2026-12-08 立项）：部署文档写明非组织者需显式 supervisor 意图（附示例）、历史 session 保留在统计中、新 supervisor session 不计入官网指标及数字停滞的条件；补真实模型路由验收（普通上线、明确 supervisor 上线、上下文切换、含糊表达），集成测试的指定路由只证明处理链路。
+
+- [ ] **T39.5 · 分层整理**（2026-12-08 立项）：VC 绑定冲突的同号会话查询收回 `SessionRepository`，`meeting_identity` 只接收数据做判断；提取两种入口共享的建会应用服务，让 API 与 supervisor 用例都依赖它，消除用例反向调用 API 私有方法。owner＋会议号快速复用维持已确认的删除取舍，幂等指纹分支不作为阻塞项。
 
 - [x] **T38 · NSDP 凭据按钮文案调整**（2026-12-07 完成）：授权卡片的「提交版本计划凭据」改为「提交NSDP凭据」，同步 bot 单测与集成测试断言。仅文案变更。
 
