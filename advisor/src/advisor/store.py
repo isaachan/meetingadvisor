@@ -16,6 +16,7 @@ from types import EllipsisType
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from .errors import StateError, StorageError
+from .meeting_identity import binding_conflicts
 from .identity import IdentityStore
 from .control import SCHEMA as CONTROL_SCHEMA, emit, record_effect, session_event
 from .models import (Caption, MaterialState, SourceState,
@@ -762,8 +763,8 @@ class SessionStore:
                 return False
             if session['vc_meeting_id'] is not None:
                 return session['vc_meeting_id'] == meeting_id
-            from .meeting_identity import binding_conflicts
-            if binding_conflicts(tx.connection, session, meeting_id):
+            peers = tx.sessions.unfinished_same_meeting(session['meeting_no'], session_id)
+            if binding_conflicts(session, meeting_id, peers):
                 return False
             try:
                 tx.sessions.bind_vc(session_id, meeting_id)

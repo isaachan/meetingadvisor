@@ -1,4 +1,8 @@
-"""Conservative VC binding evidence across account-local calendar references."""
+"""Conservative VC binding evidence across account-local calendar references.
+
+Pure judgment over session rows: callers fetch the peers (unfinished sessions
+sharing the meeting number) through the repository and pass them in.
+"""
 
 
 def occurrence_anchor(session):
@@ -12,14 +16,9 @@ def occurrence_anchor(session):
         return None
 
 
-def binding_conflicts(connection, session, meeting_id):
-    peers = connection.execute(
-        "SELECT * FROM sessions WHERE meeting_no=? AND session_id!=? "
-        "AND phase IN ('running','paused','draining')",
-        (session['meeting_no'], session['session_id'])).fetchall()
+def binding_conflicts(session, meeting_id, peers):
     anchor = occurrence_anchor(session)
     for peer in peers:
-        peer = dict(peer)
         peer_anchor = occurrence_anchor(peer)
         same = (session['meeting_instance_key'] == peer['meeting_instance_key']
                 or (anchor is not None and anchor == peer_anchor))

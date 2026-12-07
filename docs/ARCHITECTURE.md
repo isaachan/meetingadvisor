@@ -163,4 +163,4 @@ recording ──结束指令/采集空闲超时──► draining ──输入/�
 
 ## T39：使用模式与通用引擎
 
-正常会议用例与 advisor.supervisor_mode 的专用准入／名单用例均调用共享创建流程，持久化 is_supervisor_session 后复用 SessionSupervisor、STT、推理、owner 凭据、outbox 和生命周期。正常查询、订阅及正式统计在各自统一边界只读 false；恢复、音频与运维全量查询保留全部模式。Bot 的专属选会和展示位于 bot.supervisor_mode，跨服务仍只经 HTTP 契约。该聚合不引入可卸载插件或独立发行包。GUI API 保留全部本人候选，客户端不改造。
+正常会议用例与 advisor.supervisor_mode 的专用准入／名单用例（`SupervisorSessionUseCase`）都依赖共享的建会应用服务 `advisor.session_creation.SessionCreator`：准入决定由调用方以回调传入，凭据门、场次解析、材料、持久化、流令牌与启动通用引擎集中在该服务；持久化 is_supervisor_session 后复用 SessionSupervisor、STT、推理、owner 凭据、outbox 和生命周期。`advisor.api` 只是组合根，其余模块不得导入它（`advisor/tests/test_module_boundaries.py` 守护）；`ApiError`／`CalendarError` 定义在 `advisor.errors`。VC 绑定的同号未结束会话查询在 `SessionRepository.unfinished_same_meeting`，`advisor.meeting_identity` 只接收数据做判断。正常查询、订阅及正式统计在各自统一边界只读 false；恢复、音频与运维全量查询保留全部模式。Bot 的专属选会和展示位于 bot.supervisor_mode，跨服务仍只经 HTTP 契约。该聚合不引入可卸载插件或独立发行包。GUI API 保留全部本人候选，客户端不改造。

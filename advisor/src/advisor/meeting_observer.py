@@ -11,6 +11,7 @@ import time
 from urllib import error, parse, request
 
 from .auth_client import AuthUnavailable, AuthorizationRequired
+from .meeting_identity import occurrence_anchor
 
 LOG = logging.getLogger(__name__)
 BASE_URL = 'https://open.feishu.cn/open-apis'
@@ -131,7 +132,6 @@ class FeishuMeetingObserver:
         owner_ids = self._ids(owner, token)
         meeting_id = session['vc_meeting_id']
         if not meeting_id:
-            from .meeting_identity import occurrence_anchor
             anchor = occurrence_anchor(session)
             candidates = self._resolve(session['meeting_no'], token)
             matches = []

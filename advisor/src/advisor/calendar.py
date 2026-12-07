@@ -26,7 +26,7 @@ from datetime import timedelta as _timedelta, timezone as _timezone
 from urllib import error, parse, request
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .api import CalendarError
+from .errors import CalendarError
 from .persistence import meeting_instance_key
 from .auth_client import AuthUnavailable, AuthorizationRequired, HttpAuthClient
 from .persistence import ADHOC_CALENDAR_ID

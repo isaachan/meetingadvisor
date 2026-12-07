@@ -426,6 +426,11 @@ class SessionRepository:
             'UPDATE sessions SET vc_meeting_id=? WHERE session_id=? '
             'AND vc_meeting_id IS NULL', (meeting_id, session_id))
 
+    def unfinished_same_meeting(self, meeting_no: str, session_id: str) -> list[dict]:
+        return [dict(row) for row in self.connection.execute(
+            "SELECT * FROM sessions WHERE meeting_no=? AND session_id!=? "
+            "AND phase IN ('running','paused','draining')", (meeting_no, session_id))]
+
     def acquire_lease(self, session_id: str, owner: str, *, expires_at: float,
                       now: float) -> bool:
         changed = self.connection.execute(

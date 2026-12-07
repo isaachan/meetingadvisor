@@ -1,21 +1,25 @@
-"""Explicit supervisor usage mode. Unrelated to the lifecycle SessionSupervisor."""
+"""Explicit supervisor usage mode. Unrelated to the lifecycle SessionSupervisor.
+
+The use case owns the grant list and the supervisor admission decision; the
+shared ``SessionCreator`` does everything that follows admission.
+"""
 import logging
 
 from .auth_client import AuthUnavailable
+from .errors import ApiError
 
 LOG = logging.getLogger(__name__)
 
 
 class SupervisorSessionUseCase:
-    def __init__(self, api):
-        self.api = api
-        self.store = api.store
-        self.auth = api.auth
-        self.clock = api.clock
-        self.email_domain = api.email_domain
+    def __init__(self, creator, store, *, auth, clock, email_domain):
+        self.creator = creator
+        self.store = store
+        self.auth = auth
+        self.clock = clock
+        self.email_domain = email_domain
 
     def create(self, body):
-        from .api import ApiError
         owner = body.get('owner_open_id')
         if not isinstance(owner, str) or not owner:
             raise ApiError(400, 'bad_message', 'owner_open_id required')
@@ -23,21 +27,16 @@ class SupervisorSessionUseCase:
         # requests, while completed technical operation replays remain stable.
         if owner not in self.store.enabled_supervisor_open_ids():
             raise ApiError(409, 'not_supervisor', 'supervisor grant required')
-        return self.api._create_session(
-            body, admission=self._admit, is_supervisor_session=True)
-
-    def list(self, owner):
-        return self.api._list_mode_sessions(owner, is_supervisor_session=True)
+        return self.creator.create(body, admission=self._admit, is_supervisor_session=True)
 
     def _admit(self, owner, binding):
-        from .api import ApiError
         attendees = binding.get('attendees') or set()
         caller_ids = binding.get('caller_ids') or {owner}
         if binding.get('kind') == 'instant':
             if not attendees & caller_ids:
                 raise ApiError(409, 'not_in_meeting', 'supervisor is not currently in the meeting')
         elif not binding.get('organizer_ok', True) and not attendees & caller_ids:
-            if not self.api._chat_invite_hit(owner, binding, caller_ids):
+            if not self.creator.chat_invite_hit(owner, binding, caller_ids):
                 raise ApiError(409, 'not_invited', 'supervisor is not invited to this occurrence')
 
     def _resolve_grant_identity(self, login_name):
@@ -86,7 +85,6 @@ class SupervisorSessionUseCase:
              'updated_by': row['updated_by']} for row in rows]}
 
     def admin_put_supervisor(self, body):
-        from .api import ApiError
         login_name = body.get('login_name')
         enabled = body.get('enabled')
         if not isinstance(login_name, str) or not login_name.strip() \
@@ -111,4 +109,3 @@ class SupervisorSessionUseCase:
         return {'login_name': row['login_name'], 'open_id': row['open_id'],
                 'enabled': bool(row['enabled']),
                 'updated_at': row['updated_ns'] / 1e9, 'updated_by': row['updated_by']}
-

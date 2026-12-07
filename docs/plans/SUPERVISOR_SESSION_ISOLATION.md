@@ -221,7 +221,7 @@ supervisor 专属用例 ───────┘
 - 日历实例键保持原有 occurrence 表达；跨账号主日历键可不同，不能以键不同拒绝共同绑定同一 VC。VC 绑定根据目标场次时间及 owner 在会证明校验；同一 VC 不允许两个正常 session，supervisor 不与正常 session 冲突。
 - 无可靠实例标识的创建先做日历／即时会议解析。精确 instance_key 的正常重复请求可复用；supervisor 请求先验名单再进行复用。
 - Bot 使用独立 `supervisor_join`、`supervisor_status`、`supervisor_end` 意图及持久化操作；普通列表和状态保持正常模式。明确目标的结束接口复用通用生命周期。
-- 专属准入位于 advisor 的 supervisor 使用模式用例模块，不改造通用 `SessionSupervisor` 循环；Bot 的专属路由／展示聚合到本服务模块。admin-site 继续通过 HTTP 契约展示两种模式与管理名单。
+- 专属准入位于 advisor 的 supervisor 使用模式用例模块，不改造通用 `SessionSupervisor` 循环；两种入口共享的建会流程在 `advisor.session_creation.SessionCreator`，API 与 supervisor 用例都依赖它（见 T39.5）。Bot 的专属路由／展示聚合到本服务模块。admin-site 继续通过 HTTP 契约展示两种模式与管理名单。
 - 本地测试 Python 为 3.14；全部模块（含 harness）、scripts 和 integrations 使用隔离测试进程执行；真实供应商／模型测试沿用仓库显式 opt-in，不对生产环境写入。
 
 ## 9. 实施任务拆分
@@ -355,3 +355,10 @@ GUI 响应新增模式 boolean，保留全部本人候选和 running／paused／
 - `docs/DEPLOYMENT.md` 增加「使用者迁移」：非组织者名单用户必须改用显式 supervisor 说法（附上线／查看／结束示例），组织者账号不受影响；历史 session 保留计入、新 supervisor session 不计入，名单账号以组织者身份创建的正常会话仍计入，只有后续使用全部来自 supervisor 模式时三项指标才停止增长；客户端同账号同时只保留一个未结束会话。
 - `scripts/probe-bot-llm.py` 增加 `--routing`：16 条用例覆盖普通上线、显式 supervisor 上线、上下文切换、快照仅含 supervisor 目标时的普通上线与含糊表达；明确用例不符退出 1，含糊表达偏离退出 3 供人工确认。判定逻辑有无网络单测（`scripts/test_probe_bot_llm.py`）。
 - **真实模型验收尚未执行**：本机没有 `BOT_LLM_*` 凭据，集成测试的指定路由只证明处理链路。上线前须按 DEPLOYMENT 的命令跑一次并把结果记入发布说明；这是发布前置条件，不是本任务已在本地完成的结论。
+
+### T39.5 分层整理
+
+- VC 绑定冲突：同号未结束会话的查询收回 `SessionRepository.unfinished_same_meeting`，在 `bind_vc_meeting` 的 `unit_of_work` 内执行；`meeting_identity.binding_conflicts` 只接收会话行数据做判断，不再承担 SQL。
+- 建会应用服务：新增 `advisor.session_creation.SessionCreator`，承载凭据门、场次解析、材料、持久化、流令牌与启动引擎；`AdvisorApi.create_session` 与 `SupervisorSessionUseCase.create` 都依赖它并以回调传入各自的准入决定。`SupervisorSessionUseCase` 不再持有 API、不再调用其私有方法；`GET /supervisor/sessions` 由 API 自己的 `list_mode_sessions` 提供。`ApiError`／`CalendarError`／`state_error` 移到 `advisor.errors`（`advisor.api` 继续重导出），`calendar.py`、`control_api.py`、`supervisor_mode.py` 不再导入 `api`，函数内延迟导入相应删除。
+- 行为不变：advisor 原有 371 项与全量测试通过；新增 `advisor/tests/test_module_boundaries.py` 4 项，以 AST 守护「除入口外不得导入 api」「建会／身份／用例模块不执行 SQL」「supervisor 用例仅依赖 errors 与 auth_client」，对整理前的源码运行时 4 项全部失败。
+- 未纳入：owner＋会议号快速复用维持已确认的删除取舍；幂等指纹分支保留，不作为阻塞项。

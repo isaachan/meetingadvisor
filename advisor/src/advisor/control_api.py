@@ -3,7 +3,7 @@ import json
 import threading
 
 from .control import ControlPlane, record_effect
-from .errors import StateError
+from .errors import ApiError, StateError
 
 
 class BotControlApi:
@@ -14,7 +14,6 @@ class BotControlApi:
         self._guard = threading.Lock()
 
     def enqueue(self, body):
-        from .api import ApiError
         try:
             args = body.get('arguments', {})
             action = body.get('action')
@@ -48,7 +47,6 @@ class BotControlApi:
             raise ApiError(409, 'operation_conflict', 'operation id reused') from None
 
     def execute(self, operation_id):
-        from .api import ApiError
         with self._guard:
             lock = self._locks.setdefault(operation_id, threading.Lock())
         with lock:
@@ -62,7 +60,7 @@ class BotControlApi:
                 if row['effect']:
                     result = json.loads(row['effect'])
                     if row['action'] in ('join', 'supervisor_join'):
-                        result = self.api._session_response(
+                        result = self.api.creation.session_response(
                             self.api.store.require_session(result['session_id']), existing=True)
                 elif self.api.clock() - row['created_at'] > 600:
                     raise ApiError(409, 'stale_card', 'operation expired before execution')
@@ -99,8 +97,7 @@ class BotControlApi:
         if action in ('end', 'supervisor_end'):
             if bool(self.api.session_status(
                     args['session_id'])['is_supervisor_session']) != (action == 'supervisor_end'):
-                from .api import ApiError
-                raise ApiError(409, 'invalid_state',
+                        raise ApiError(409, 'invalid_state',
                                'target session belongs to the other usage mode')
             result = self.api.end_session(args['session_id'], {'owner_open_id': actor})
         elif action in ('approve', 'deny'):

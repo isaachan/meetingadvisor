@@ -14,22 +14,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib import parse
 
 from .auth_client import AuthorizationRequired, AuthUnavailable
-from .errors import StateError, StorageError
-from .feishu_docs import DocsFetch
+from .control_api import BotControlApi
+from .errors import ApiError, CalendarError, StateError, StorageError, state_error
 from .gui_policy import GuiPolicy
 from .models import digest
 from .persistence import ADHOC_CALENDAR_ID, meeting_instance_key
+from .session_creation import SessionCreator
 from .store import SessionStore
+from .supervisor_mode import SupervisorSessionUseCase
 
 LOG = logging.getLogger(__name__)
 
 INGEST_PORT = 8400
-
-
-class CalendarError(Exception):
-    def __init__(self, code):
-        self.code = code  # meeting_not_found | not_organizer | outside_window
-        super().__init__(code)
 
 
 class CalendarValidator:
@@ -137,23 +133,10 @@ class StubCalendarValidator(CalendarValidator):
                 '123456789', 'cal_stub', 'evt_123456789', self.DEFAULT_START_TS)}]}
 
 
-class ApiError(Exception):
-    def __init__(self, status, code, message, **extra):
-        self.status, self.code, self.message = status, code, message
-        self.extra = extra
-        super().__init__(code)
-
-
-def _state_error(exc: StateError):
-    mapping = {'not_found': (404, 'not_found'), 'invalid_state': (409, 'invalid_state'),
-               'not_owner': (409, 'not_owner'), 'session_not_recording': (409, 'session_ended'),
-               'session_claimed': (409, 'session_claimed'),
-               'subscription_not_supported': (409, 'subscription_not_supported'),
-               'instance_draining': (409, 'instance_draining'),
-               'instance_ended': (409, 'instance_ended'),
-               'claim_conflict': (409, 'claim_conflict')}
-    status, code = mapping.get(exc.args[0] if exc.args else '', (409, 'invalid_state'))
-    return ApiError(status, code, 'state machine rejected the operation')
+def admit_organizer(owner, binding):
+    """Normal-mode admission: the caller must organize or host the meeting."""
+    if not binding.get('organizer_ok', True):
+        raise ApiError(409, 'not_organizer', 'caller is not the organizer or host')
 
 
 class AdvisorApi:
@@ -167,7 +150,6 @@ class AdvisorApi:
         self.supervisor = supervisor
         self.auth = auth_client
         self.calendar = calendar_validator
-        self.docs_fetcher = docs_fetcher
         self.ingest_url = ingest_url.rstrip('/')
         self.host = host
         self.clock = clock
@@ -181,10 +163,16 @@ class AdvisorApi:
         # save is one critical section (the DB row itself survives restarts).
         self._idempotency_locks: dict = {}
         self._idempotency_guard = threading.Lock()
-        from .control_api import BotControlApi
+        self.creation = SessionCreator(
+            store, auth=auth_client, calendar=calendar_validator, ingest_url=ingest_url,
+            clock=clock, idle_timeout_s=self._effective_idle_timeout_s,
+            start_session=self._start_session, docs_fetcher=docs_fetcher)
         self.bot_control = BotControlApi(self)
-        from .supervisor_mode import SupervisorSessionUseCase
-        self.supervisor_sessions = SupervisorSessionUseCase(self)
+        self.supervisor_sessions = SupervisorSessionUseCase(
+            self.creation, store, auth=auth_client, clock=clock, email_domain=email_domain)
+
+    def _start_session(self, session_id):
+        self.supervisor.start_session(session_id)
 
     def with_idempotency(self, key, scope, request, action, *, require_fingerprint=False):
         if not key or not isinstance(key, str) or len(key) > 128:
@@ -207,181 +195,8 @@ class AdvisorApi:
 
     # -- POST /sessions ------------------------------------------------------
 
-    def _gate_join_credentials(self, owner, meeting_no):
-        missing = []
-        for provider, getter in (('feishu', self.auth.get_token),
-                                 ('nsdp', self.auth.get_nsdp_token),
-                                 ('jira', self.auth.get_jira_token)):
-            try:
-                getter(owner)
-            except AuthorizationRequired as exc:
-                if provider == 'feishu':
-                    try:
-                        url = self.auth.authorize_url(owner, f'join:{meeting_no}')
-                    except Exception:
-                        raise ApiError(409, 'auth_unavailable', 'auth node unreachable') from None
-                    missing.append({'provider': provider, 'authorize_url': url})
-                else:
-                    missing.append({'provider': provider, 'submit_url': exc.url})
-            except AuthUnavailable:
-                raise ApiError(409, 'auth_unavailable', 'auth node unreachable') from None
-        if missing:
-            first = missing[0]
-            raise ApiError(409, 'authorization_required', 'join credentials missing',
-                           missing_credentials=missing, **first)
-
     def create_session(self, body):
-        return self._create_session(body, admission=self._admit_normal)
-
-    @staticmethod
-    def _admit_normal(owner, binding):
-        if not binding.get('organizer_ok', True):
-            raise ApiError(409, 'not_organizer', 'caller is not the organizer or host')
-
-    def _create_session(self, body, *, admission, is_supervisor_session=False):
-        owner = body.get('owner_open_id')
-        meeting_ref = body.get('meeting_ref') or {}
-        meeting_no = meeting_ref.get('no')
-        if not isinstance(owner, str) or not owner or not isinstance(meeting_no, str) \
-                or not meeting_no.isdigit() or not 6 <= len(meeting_no) <= 12:
-            raise ApiError(400, 'bad_message', 'owner_open_id and meeting_ref.no required')
-
-        self._gate_join_credentials(owner, meeting_no)
-        try:
-            binding = self.calendar.validate(owner, meeting_ref)
-        except CalendarError as exc:
-            if exc.code not in ('meeting_not_found', 'outside_window'):
-                raise ApiError(409, exc.code, 'calendar validation failed') from None
-            binding = self._live_binding(owner, meeting_no, exc)
-
-        admission(owner, binding)
-
-        expected_instance = meeting_ref.get('instance_key')
-        actual_instance = meeting_instance_key(
-            meeting_no, binding['event_calendar_id'], binding['event_id'], binding.get('start') or 0)
-        if expected_instance and expected_instance != actual_instance:
-            raise ApiError(409, 'stale_card', 'meeting occurrence changed; refresh the list')
-        description = binding.get('description') or ''
-        documents = self._fetch_documents(owner, description)
-        try:
-            session, existing = self.store.create_session(
-                owner_open_id=owner, meeting_no=meeting_no,
-                title=binding['title'], event_calendar_id=binding['event_calendar_id'],
-                event_id=binding['event_id'], description=description,
-                documents=documents.documents,
-                material_state='partial' if documents.partial else None,
-                now=self.clock(),
-                idle_timeout_s=self._effective_idle_timeout_s(),
-                instance_key=meeting_instance_key(
-                    meeting_no, binding['event_calendar_id'], binding['event_id'],
-                    binding.get('start') or 0),
-                organizer_open_id=binding.get('organizer') or owner,
-                vc_meeting_id=binding.get('vc_meeting_id'),
-                operation_id=body.get('_bot_operation_id'),
-                is_supervisor_session=is_supervisor_session)
-        except StateError as exc:
-            failure = _state_error(exc)
-            if failure.code == 'claim_conflict':
-                failure.extra['conflicting_title'] = self.store.claimed_session_title(owner)
-            raise failure from None
-        assert session is not None
-        if not existing:
-            self.supervisor.start_session(session['session_id'])
-            if documents.reauthorize:
-                self._notify_docs_reauthorize(session['session_id'], owner)
-        LOG.info('session created: session=%s meeting=%s owner=%s instance=%s existing=%s',
-                 session['session_id'], meeting_no, owner,
-                 session['meeting_instance_key'], existing)
-        return self._session_response(session, existing=existing)
-
-    def _live_binding(self, owner, meeting_no, original):
-        """Instant-meeting fallback for calendar misses (REQUIREMENTS S1/S6).
-
-        A live VC meeting is authoritative only when the caller is in it and
-        either hosts it or is an enabled in-meeting supervisor. Lookup
-        failures preserve the calendar verdict (so "not started yet" stays
-        outside_window); a missing VC OAuth scope asks for re-authorization.
-        """
-        validate_live = getattr(self.calendar, 'validate_live', None)
-        if validate_live is None:
-            raise ApiError(409, original.code, 'calendar validation failed') from None
-        try:
-            return validate_live(owner, meeting_no)
-        except CalendarError as exc:
-            if exc.code == 'vc_scope_required':
-                try:
-                    url = self.auth.authorize_url(owner, f'instant:{meeting_no}')
-                except Exception:  # noqa: BLE001 - auth node down is not the user's fault
-                    raise ApiError(409, 'auth_unavailable',
-                                   'auth node unreachable') from None
-                raise ApiError(409, 'authorization_required',
-                               'feishu vc scope missing', provider='feishu',
-                               authorize_url=url) from None
-            if exc.code == 'meeting_ambiguous':
-                raise ApiError(409, 'meeting_ambiguous',
-                               'multiple live meetings share this number') from None
-            if exc.code == 'auth_unavailable':
-                raise ApiError(409, 'auth_unavailable',
-                               'live meeting lookup unavailable') from None
-            raise ApiError(409, original.code, 'calendar validation failed') from None
-
-    def _fetch_documents(self, owner, description):
-        """Best-effort document material; never blocks session creation."""
-        if self.docs_fetcher is None or not description:
-            return DocsFetch()
-        try:
-            return self.docs_fetcher.fetch(owner, description)
-        except Exception:  # noqa: BLE001 - material is background, not a gate
-            LOG.exception('feishu document material failed; degrading')
-            return DocsFetch(partial=True)
-
-    def _notify_docs_reauthorize(self, session_id, owner):
-        """One deduped nudge when the credential lacks a document scope."""
-        try:
-            url = self.auth.authorize_url(owner, 'docs:material')
-        except Exception:  # noqa: BLE001 - notice is best-effort
-            LOG.info('docs re-authorize link unavailable: session=%s', session_id)
-            url = None
-        content = '会参谋未能读取会议描述中的飞书文档背景。请重新授权飞书以启用文档读取。'
-        if url:
-            content += '\n' + url
-        try:
-            self.store.insert_owner_notice(
-                session_id, owner, content, now=self.clock(), dedupe_s=3600,
-                provider='feishu-docs')
-        except Exception:  # noqa: BLE001 - notice failure must not fail join
-            LOG.exception('docs re-authorize notice failed: session=%s', session_id)
-
-    def _chat_invite_hit(self, owner, binding, caller_ids):
-        """v2.6: invite proof via an invited chat group (lazy expansion).
-
-        Only reached when the organizer and direct-invite checks missed;
-        validators without chat attendees (empty chat_attendee_ids, the
-        pre-v2.6 shape) never trigger the expansion calls.
-        """
-        if not binding.get('chat_attendee_ids'):
-            return False
-        try:
-            return bool(self.calendar.chat_member_hit(owner, binding, caller_ids))
-        except CalendarError as exc:
-            raise ApiError(409, exc.code, 'calendar validation failed') from None
-
-    def _session_response(self, session, existing=False):
-        token_row = self.store.session_token(session['session_id'])
-        assert token_row is not None
-        return {
-            'session_id': session['session_id'], 'meeting_no': session['meeting_no'],
-            'title': session['title'], 'phase': session['phase'],
-            'meeting_kind': ('instant' if session['event_calendar_id'] == ADHOC_CALENDAR_ID
-                             else 'calendar'),
-            'meeting_instance_key': session['meeting_instance_key'],
-            'started_at': session['started_at'], 'existing': existing,
-            'is_supervisor_session': bool(session['is_supervisor_session']),
-            'recorder_command_args': {
-                'session': session['session_id'],
-                'event': f"{session['event_calendar_id']}/{session['event_id']}",
-                'url': self.ingest_url, 'token': token_row['stream_token'],
-            }}
+        return self.creation.create(body, admission=admit_organizer)
 
     # -- meetings (plan-C T1) ---------------------------------------------------
 
@@ -404,9 +219,9 @@ class AdvisorApi:
     # -- sessions ------------------------------------------------------------
 
     def list_sessions(self, owner):
-        return self._list_mode_sessions(owner, is_supervisor_session=False)
+        return self.list_mode_sessions(owner, is_supervisor_session=False)
 
-    def _list_mode_sessions(self, owner, *, is_supervisor_session):
+    def list_mode_sessions(self, owner, *, is_supervisor_session):
         if not isinstance(owner, str) or not owner:
             raise ApiError(400, 'bad_message', 'owner_open_id required')
         sessions = self.store.list_sessions(owner, is_supervisor_session=is_supervisor_session)
@@ -649,7 +464,7 @@ class AdvisorApi:
                                                 or subscriber)
             return result
         except StateError as exc:
-            failure = _state_error(exc)
+            failure = state_error(exc)
             if failure.code == 'claim_conflict':
                 failure.extra['conflicting_title'] = self.store.claimed_session_title(subscriber)
             raise failure from None
@@ -666,7 +481,7 @@ class AdvisorApi:
                 raise ApiError(409, 'invalid_state', 'approval deadline expired')
             return result
         except StateError as exc:
-            raise _state_error(exc) from None
+            raise state_error(exc) from None
         except StorageError:
             raise ApiError(404, 'not_found', 'unknown request') from None
 
@@ -676,7 +491,7 @@ class AdvisorApi:
             return self.store.revoke_subscription(
                 request_no, caller, now=self.clock(), operation_id=body.get('_bot_operation_id'))
         except StateError as exc:
-            raise _state_error(exc) from None
+            raise state_error(exc) from None
         except StorageError:
             raise ApiError(404, 'not_found', 'unknown request') from None
 
@@ -914,8 +729,8 @@ def build_api_server(api: AdvisorApi, host='127.0.0.1', port=8380,
                 owner = query.get('owner_open_id', [None])[0]
                 self._run(lambda: (api.list_meetings(owner), False))
             elif parsed.path == '/supervisor/sessions':
-                self._run(lambda: (api.supervisor_sessions.list(
-                    query.get('owner_open_id', [None])[0]), False))
+                self._run(lambda: (api.list_mode_sessions(
+                    query.get('owner_open_id', [None])[0], is_supervisor_session=True), False))
             elif parsed.path == '/sessions':
                 self._run(lambda: (api.list_sessions(query.get('owner_open_id', [None])[0]), False))
             elif parsed.path == '/public-stats':
