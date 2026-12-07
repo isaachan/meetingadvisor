@@ -14,7 +14,21 @@ from .errors import StateError, StorageError
 from .control import SCHEMA as CONTROL_SCHEMA
 from .models import JobState, ReplyState
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
+
+SESSION_MODE_INDEXES = (
+    'CREATE UNIQUE INDEX sessions_instance ON sessions(meeting_instance_key) '
+    "WHERE phase IN ('running','paused','draining') AND is_supervisor_session=0",
+    'CREATE UNIQUE INDEX sessions_supervisor_instance '
+    'ON sessions(owner_open_id,meeting_instance_key) '
+    "WHERE phase IN ('running','paused','draining') AND is_supervisor_session=1",
+    'CREATE UNIQUE INDEX sessions_vc_meeting ON sessions(vc_meeting_id) '
+    "WHERE vc_meeting_id IS NOT NULL AND phase IN ('running','paused','draining') "
+    'AND is_supervisor_session=0',
+    'CREATE UNIQUE INDEX sessions_supervisor_vc ON sessions(owner_open_id,vc_meeting_id) '
+    "WHERE vc_meeting_id IS NOT NULL AND phase IN ('running','paused','draining') "
+    'AND is_supervisor_session=1',
+)
 
 # Synthetic calendar id for instant meetings that have no calendar event. The
 # recorder/ingest binding stays ``<calendar_id>/<event_id>``; for instant
@@ -27,6 +41,7 @@ SCHEMA = (
         meeting_no TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',
         event_calendar_id TEXT NOT NULL, event_id TEXT NOT NULL,
         meeting_instance_key TEXT NOT NULL,
+        is_supervisor_session INTEGER NOT NULL DEFAULT 0 CHECK (is_supervisor_session IN (0,1)),
         phase TEXT NOT NULL DEFAULT 'running', stream_token TEXT NOT NULL,
         organizer_open_id TEXT NOT NULL DEFAULT '',
         generation INTEGER NOT NULL DEFAULT 0, decided_generation INTEGER NOT NULL DEFAULT 0,
@@ -39,10 +54,7 @@ SCHEMA = (
         idle_timeout_s INTEGER NOT NULL DEFAULT 900,
         nsdp_hold INTEGER NOT NULL DEFAULT 0,
         lease_owner TEXT, lease_expires_at REAL)''',
-    'CREATE UNIQUE INDEX sessions_instance ON sessions(meeting_instance_key) '
-    "WHERE phase IN ('running','paused','draining')",
-    'CREATE UNIQUE INDEX sessions_vc_meeting ON sessions(vc_meeting_id) '
-    "WHERE vc_meeting_id IS NOT NULL AND phase IN ('running','paused','draining')",
+    *SESSION_MODE_INDEXES,
     'CREATE INDEX sessions_owner ON sessions(owner_open_id, phase)',
     'CREATE INDEX sessions_meeting ON sessions(meeting_no, phase)',
     '''CREATE TABLE inputs (
@@ -319,42 +331,51 @@ class SessionRepository:
                      event_id: str) -> dict | None:
         row = self.connection.execute(
             "SELECT * FROM sessions WHERE meeting_no=? AND event_calendar_id=? "
-            "AND event_id=? AND phase IN ('running','paused') "
+            "AND event_id=? AND is_supervisor_session=0 AND phase IN ('running','paused') "
             'ORDER BY started_at DESC LIMIT 1',
             (meeting_no, event_calendar_id, event_id)).fetchone()
         return dict(row) if row else None
 
-    def find_instance(self, key: str) -> dict | None:
+    @staticmethod
+    def mode_scope(is_supervisor_session=False, owner=None):
+        if is_supervisor_session:
+            return 'is_supervisor_session=1 AND owner_open_id=?', (owner,)
+        return 'is_supervisor_session=0', ()
+
+    def find_instance(self, key: str, *, is_supervisor_session=False, owner=None) -> dict | None:
+        scope, params = self.mode_scope(is_supervisor_session, owner)
         row = self.connection.execute(
             "SELECT * FROM sessions WHERE meeting_instance_key=? "
-            "AND phase IN ('running','paused','draining') "
-            'ORDER BY started_at DESC LIMIT 1', (key,)).fetchone()
+            "AND phase IN ('running','paused','draining') AND " + scope,
+            (key, *params)).fetchone()
         return dict(row) if row else None
 
-    def find_vc(self, vc_meeting_id: str) -> dict | None:
+    def find_vc(self, vc_meeting_id: str, *, is_supervisor_session=False, owner=None) -> dict | None:
+        scope, params = self.mode_scope(is_supervisor_session, owner)
         row = self.connection.execute(
             "SELECT * FROM sessions WHERE vc_meeting_id=? "
-            "AND phase IN ('running','paused','draining') "
-            'ORDER BY started_at DESC LIMIT 1', (vc_meeting_id,)).fetchone()
+            "AND phase IN ('running','paused','draining') AND " + scope,
+            (vc_meeting_id, *params)).fetchone()
         return dict(row) if row else None
 
     def insert(self, *, session_id: str, owner_open_id: str, meeting_no: str,
                title: str, event_calendar_id: str, event_id: str, instance_key: str,
                stream_token: str, organizer_open_id: str, material_version: str | None,
                material_state: str, created_ns: int, started_at: float,
-               idle_timeout_s: int, vc_meeting_id: str | None) -> None:
+               idle_timeout_s: int, vc_meeting_id: str | None,
+               is_supervisor_session: bool = False) -> None:
         self.connection.execute(
             '''INSERT INTO sessions(
                    session_id,owner_open_id,meeting_no,title,
                    event_calendar_id,event_id,meeting_instance_key,phase,
                    stream_token,organizer_open_id,material_version,
                    material_state,created_ns,started_at,last_audio_at,
-                   idle_timeout_s,vc_meeting_id)
-               VALUES (?,?,?,?,?,?,?,'running',?,?,?,?,?,?,?,?,?)''',
+                   idle_timeout_s,vc_meeting_id,is_supervisor_session)
+               VALUES (?,?,?,?,?,?,?,'running',?,?,?,?,?,?,?,?,?,?)''',
             (session_id, owner_open_id, meeting_no, title[:200],
              event_calendar_id, event_id, instance_key, stream_token, organizer_open_id,
              material_version, material_state, created_ns, started_at, started_at,
-             idle_timeout_s, vc_meeting_id))
+             idle_timeout_s, vc_meeting_id, int(is_supervisor_session)))
 
     def phase(self, session_id: str) -> str | None:
         row = self.connection.execute(

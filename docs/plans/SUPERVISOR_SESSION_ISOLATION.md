@@ -229,7 +229,7 @@ supervisor 专属用例 ───────┘
 T39 是总任务，下列步骤实施时按依赖拆成可独立验证的任务；每个代码任务完成后按仓库流程运行所有测试（包括 integration）、评估重构并独立提交。
 
 - [x] **SS-01 · 契约和核查**：确认实际 schema／查询及现有单 session 客户端兼容行为，落定专属模块／用例边界；更新领域规则和服务端契约，确定错误码，并落实跨账号实例识别、VC 约束、模式内复用、Bot 分流、撤权与客户端多候选限制，不要求客户端改造。
-- [ ] **SS-02 · 持久化隔离**：模式字段及历史迁移，正常实例唯一索引、supervisor owner+instance 唯一索引和 claims 作用域；并发与迁移验证。
+- [x] **SS-02 · 持久化隔离**：模式字段及历史迁移，正常实例唯一索引、supervisor owner+instance 唯一索引和 claims 作用域；并发与迁移验证。
 - [ ] **SS-03 · 专属用例聚合**：移除正常建会的 supervisor fallback，建立独立授权及创建用例；聚合名单管理和准入逻辑，不引入独立发行包要求。
 - [ ] **SS-04 · 查询与订阅边界**：正常列表、订阅发现、占位校验、模式内复用、VC 绑定与观测；禁止 supervisor 订阅，全量引擎恢复不漏会话。
 - [ ] **SS-05 · Bot 及运维交互**：聚合专属意图处理、授权续接、多目标操作、带会议来源的结果、模式展示及名单管理。
@@ -278,3 +278,7 @@ T39 是总任务，下列步骤实施时按依赖拆成可独立验证的任务�
 - 架构检查确认 supervisor 专属准入和交互集中，正常业务通过统一查询／约束边界隔离，转写、推理循环不引入角色判断；无需包卸载测试。
 
 代码阶段需运行全部模块测试及 integration；对模式并发、越权、迁移和现有单 session API 兼容补有意义的回归测试。客户端多机选会及实际并发体验留待未来需求，不属于本期验收范围。
+
+### SS-02 实施记录
+
+Schema v16；两种模式的实例与 VC partial unique index 分离，supervisor 不写正常 claims。历史全部 false，历史 schema v3～v15 迁移与重复启动通过。新增跨连接并发、占位、draining／ended 回归 6 项。全量测试通过（advisor 336、auth 58、bot 70、STT 12、gateway 98、admin 58、studio 127、shared 7、harness 47、scripts 19、integration 44；gateway skip 5、integration skip 2 沿用环境条件）。ruff／pyright 通过。重构检查：索引声明统一为 SESSION_MODE_INDEXES，迁移复用定义，无额外框架。

@@ -21,7 +21,7 @@ from .control import SCHEMA as CONTROL_SCHEMA, emit, record_effect, session_even
 from .models import (Caption, MaterialState, SourceState,
                      caption_from_json, caption_to_dict, digest, epoch_ns)
 from .persistence import (DEFAULT_DRAIN_DEADLINE_S, SCHEMA, SCHEMA_VERSION,
-                          SESSION_PHASES, SESSION_TRANSITIONS,
+                          SESSION_PHASES, SESSION_TRANSITIONS, SESSION_MODE_INDEXES,
                           ClaimsRepository, ControlRepository, IdempotencyRepository,
                           IngestRepository, JobRepository, ReplyOutboxRepository,
                           SessionRepository, SubscriptionRepository, UnitOfWork,
@@ -256,6 +256,18 @@ def _upgrade_v14_to_v15(db) -> None:
         db.execute('ALTER TABLE idempotency ADD COLUMN fingerprint TEXT')
 
 
+def _upgrade_v15_to_v16(db) -> None:
+    """Persist usage mode; all history remains normal, including active claims."""
+    if 'is_supervisor_session' not in _columns(db, 'sessions'):
+        db.execute('ALTER TABLE sessions ADD COLUMN is_supervisor_session '
+                   'INTEGER NOT NULL DEFAULT 0 CHECK (is_supervisor_session IN (0,1))')
+    for name in ('sessions_instance', 'sessions_vc_meeting',
+                 'sessions_supervisor_instance', 'sessions_supervisor_vc'):
+        db.execute('DROP INDEX IF EXISTS ' + name)
+    for statement in SESSION_MODE_INDEXES:
+        db.execute(statement)
+
+
 MIGRATIONS = (
     (3, _upgrade_v3_to_v4),
     (4, _upgrade_v4_to_v5),
@@ -269,6 +281,7 @@ MIGRATIONS = (
     (12, _upgrade_v12_to_v13),
     (13, _upgrade_v13_to_v14),
     (14, _upgrade_v14_to_v15),
+    (15, _upgrade_v15_to_v16),
 )
 
 
@@ -418,7 +431,8 @@ class SessionStore:
     def create_session(self, *, owner_open_id, meeting_no, title, event_calendar_id,
                        event_id, description='', documents=None, material_state=None,
                        idle_timeout_s=900, now=None, instance_key=None,
-                       organizer_open_id=None, vc_meeting_id=None, operation_id=None):
+                       organizer_open_id=None, vc_meeting_id=None, operation_id=None,
+                       is_supervisor_session=False):
         """STATE_MACHINES v2 S1: non-ended-instance creation with claim checks.
 
         Returns ``(session, existing)``. Raises StateError('session_claimed' |
@@ -444,8 +458,8 @@ class SessionStore:
                     if has_content else None,
                     'description': description, 'documents': documents}
         with self.unit_of_work() as tx:
-            binding_match = tx.sessions.find_binding(
-                meeting_no, event_calendar_id, event_id)
+            binding_match = (None if is_supervisor_session else tx.sessions.find_binding(
+                meeting_no, event_calendar_id, event_id))
             if binding_match is not None:
                 if binding_match['owner_open_id'] != owner_open_id:
                     raise StateError('session_claimed')
@@ -453,7 +467,8 @@ class SessionStore:
                 value.pop('stream_token', None)
                 record_effect(tx, operation_id, {'session_id':value['session_id']})
                 return value, True
-            instance_match = tx.sessions.find_instance(key)
+            instance_match = tx.sessions.find_instance(
+                key, is_supervisor_session=is_supervisor_session, owner=owner_open_id)
             if instance_match is not None:
                 if instance_match['phase'] == 'draining':
                     raise StateError('instance_draining')
@@ -464,7 +479,8 @@ class SessionStore:
                 record_effect(tx, operation_id, {'session_id':value['session_id']})
                 return value, True
             if vc_meeting_id is not None:
-                vc_match = tx.sessions.find_vc(vc_meeting_id)
+                vc_match = tx.sessions.find_vc(
+                    vc_meeting_id, is_supervisor_session=is_supervisor_session, owner=owner_open_id)
                 if vc_match is not None:
                     if vc_match['phase'] == 'draining':
                         raise StateError('instance_draining')
@@ -474,7 +490,7 @@ class SessionStore:
                     value.pop('stream_token', None)
                     record_effect(tx, operation_id, {'session_id':value['session_id']})
                     return value, True
-            if tx.claims.active_for(owner_open_id) is not None:
+            if not is_supervisor_session and tx.claims.active_for(owner_open_id) is not None:
                 raise StateError('claim_conflict')
             try:
                 tx.sessions.insert(
@@ -486,11 +502,13 @@ class SessionStore:
                     material_version=material['context_version'],
                     material_state=material['state'],
                     created_ns=int(moment * 1_000_000_000), started_at=moment,
-                    idle_timeout_s=idle_timeout_s, vc_meeting_id=vc_meeting_id)
+                    idle_timeout_s=idle_timeout_s, vc_meeting_id=vc_meeting_id,
+                    is_supervisor_session=is_supervisor_session)
             except sqlite3.IntegrityError:
                 raise StateError('session_claimed') from None
-            tx.claims.activate(owner_open_id, session_id, 'controller',
-                               now_ns=int(moment * 1_000_000_000))
+            if not is_supervisor_session:
+                tx.claims.activate(owner_open_id, session_id, 'controller',
+                                   now_ns=int(moment * 1_000_000_000))
             tx.ingest.insert_material(session_id, encode(material),
                                       now_ns=int(moment * 1_000_000_000))
             record_effect(tx, operation_id, {'session_id': session_id})

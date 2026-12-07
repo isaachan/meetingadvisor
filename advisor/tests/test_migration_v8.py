@@ -185,6 +185,7 @@ class MigrationTests(unittest.TestCase):
         SessionStore.initialize(early)
         with sqlite3.connect(early) as db:
             db.execute('DROP INDEX sessions_vc_meeting')
+            db.execute('DROP INDEX sessions_supervisor_vc')
             for col in ('owner_presence', 'observed_at', 'vc_meeting_id'):
                 db.execute(f'ALTER TABLE sessions DROP COLUMN {col}')
             db.execute('PRAGMA user_version=5')

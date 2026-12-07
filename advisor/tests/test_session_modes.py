@@ -1,0 +1,104 @@
+"""T39 persistence isolation, migration and cross-connection concurrency."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+import unittest
+
+from advisor.errors import StateError
+from advisor.store import SessionStore
+
+
+class SessionModeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / 'sessions.sqlite3'
+        SessionStore.initialize(self.path)
+        self.store = SessionStore(self.path)
+        self.addCleanup(self.store.close)
+
+    def create(self, owner='A', key='123456789|cal/event|100', special=False,
+               store=None, vc=None):
+        return (store or self.store).create_session(
+            owner_open_id=owner, meeting_no='123456789', title='meeting',
+            event_calendar_id='cal', event_id=key.split('|')[1],
+            instance_key=key, now=100, vc_meeting_id=vc,
+            is_supervisor_session=special)
+
+    def test_normal_and_supervisor_claims_are_independent(self):
+        normal, _ = self.create()
+        special, _ = self.create(special=True)
+        other, _ = self.create(key='123456789|cal/other|200', special=True)
+        self.assertEqual(len({s['session_id'] for s in (normal, special, other)}), 3)
+        self.assertEqual(self.store.active_claim('A')['session_id'], normal['session_id'])
+        self.assertEqual(self.store.claims_for_session(special['session_id']), [])
+        with self.assertRaisesRegex(StateError, 'claim_conflict'):
+            self.create(key='123456789|cal/third|300')
+        with self.assertRaisesRegex(StateError, 'session_claimed'):
+            self.create(owner='B')
+
+    def test_two_supervisors_same_vc_and_instance_reuse_only_their_own(self):
+        normal, _ = self.create(vc='vc-1')
+        first, _ = self.create(special=True, vc='vc-1')
+        second, _ = self.create(owner='B', special=True, vc='vc-1')
+        repeated, existing = self.create(special=True, vc='vc-1')
+        self.assertTrue(existing)
+        self.assertEqual(repeated['session_id'], first['session_id'])
+        self.assertEqual(len({s['session_id'] for s in (normal, first, second)}), 3)
+
+    def test_draining_is_scoped_by_owner_and_mode_and_ended_can_reopen(self):
+        special, _ = self.create(special=True)
+        self.store.set_phase(special['session_id'], 'draining', now=101)
+        with self.assertRaisesRegex(StateError, 'instance_draining'):
+            self.create(special=True)
+        self.create(owner='B', special=True)
+        self.create()
+        self.store.set_phase(special['session_id'], 'ended', now=102)
+        fresh, existing = self.create(special=True)
+        self.assertFalse(existing)
+        self.assertNotEqual(fresh['session_id'], special['session_id'])
+
+    def test_simultaneous_requests_across_connections_create_once(self):
+        def attempt(_):
+            store = SessionStore(self.path)
+            try:
+                return self.create(special=True, store=store)[0]['session_id']
+            finally:
+                store.close()
+        with ThreadPoolExecutor(max_workers=6) as workers:
+            results = list(workers.map(attempt, range(12)))
+        self.assertEqual(len(set(results)), 1)
+        self.assertIsNone(self.store.active_claim('A'))
+
+    def test_database_rejects_invalid_mode(self):
+        row, _ = self.create()
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.store.unit_of_work() as tx:
+                tx.connection.execute('UPDATE sessions SET is_supervisor_session=2 WHERE session_id=?',
+                                      (row['session_id'],))
+
+    def test_v15_migration_keeps_active_and_ended_history_normal(self):
+        path = Path(self.tmp.name) / 'v15.sqlite3'
+        fixtures = json.loads(Path(__file__).with_name('schema_versions.json').read_text())
+        db = sqlite3.connect(path)
+        for statement in fixtures['15']:
+            db.execute(statement)
+        for identifier, phase in (('active', 'running'), ('past', 'ended')):
+            db.execute('INSERT INTO sessions(session_id,owner_open_id,meeting_no,title,'
+                       'event_calendar_id,event_id,meeting_instance_key,phase,stream_token,'
+                       'created_ns,started_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                       (identifier, 'A', '123456789', 'old', 'cal', identifier,
+                        identifier, phase, 'token', 1, 1))
+        db.execute("INSERT INTO session_claims(user_open_id,session_id,kind,created_ns) "
+                   "VALUES ('A','active','controller',1)")
+        db.execute('PRAGMA user_version=15')
+        db.commit()
+        db.close()
+        path.chmod(0o600)
+        migrated = SessionStore(path)
+        self.addCleanup(migrated.close)
+        self.assertTrue(all(not row['is_supervisor_session']
+                            for row in migrated.list_sessions_all()))
+        self.assertEqual(migrated.active_claim('A')['session_id'], 'active')

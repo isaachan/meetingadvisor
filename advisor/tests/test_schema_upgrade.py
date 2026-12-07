@@ -22,7 +22,7 @@ VERSIONS = tuple(sorted(int(version) for version in FIXTURES))
 FINAL_COLUMNS = {
     'sessions': {'meeting_instance_key', 'organizer_open_id', 'last_audio_at',
                  'drain_deadline_at', 'owner_presence', 'observed_at',
-                 'vc_meeting_id', 'drain_diagnostics'},
+                 'vc_meeting_id', 'drain_diagnostics', 'is_supervisor_session'},
     'jobs': {'timings'},
     'outbox': {'delivery_deadline_at'},
     'subscriptions': {'approval_deadline_at', 'closed_by'},
