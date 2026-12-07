@@ -1,5 +1,7 @@
 # 待办
 
+- [x] **T38 · NSDP 凭据按钮文案调整**（2026-12-07 完成）：授权卡片的「提交版本计划凭据」改为「提交NSDP凭据」，同步 bot 单测与集成测试断言。仅文案变更。
+
 - [x] **T37 · 授权卡片隐藏导航按钮**（2026-12-07 完成）：「需要完成授权」卡片只保留各凭据的授权/提交链接和「检查并继续」，不再显示「会议列表」「当前状态」「我的订阅」三个导航按钮。`_error_view` 删除 `actions += navigation()`，并补测试断言按钮集合。测试：bot 70 全绿；ruff/pyright 通过。
 
 - [x] **T36 · 修复授权卡片丢弃内网 http 提交链接**（2026-12-07 完成）：新用户只完成飞书 OAuth 后，点会议「上线」时 advisor 返回 nsdp/jira 的 `submit_url`；生产 `PUBLIC_BASE_URL` 是内网 http，bot `_error_view` 原白名单只接受 `https`/`127.0.0.1`/`localhost`，导致链接被静默丢弃，卡片只剩「检查并继续」，用户陷入死胡同。改为接受任意绝对 `http(s)`（受信内部错误负载，非 LLM 输出），并增加兜底：不可渲染或缺失链接时在卡片正文以可复制文本列出 provider/link，且不再错误提示「链接 10 分钟内有效」。补充 bot 单测覆盖内网 http 链接与兜底文案。测试：bot 70、integrations 44（skip 2）、scripts 19、prompt-studio 127 全绿；ruff/pyright 通过。

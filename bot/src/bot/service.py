@@ -587,7 +587,7 @@ class BotService:
             )
         labels = {
             "feishu": "授权飞书",
-            "nsdp": "提交版本计划凭据",
+            "nsdp": "提交NSDP凭据",
             "jira": "提交 Jira 凭据",
         }
         missing = extra.get("missing_credentials") or [extra]

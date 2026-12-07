@@ -456,7 +456,7 @@ class BotServiceTests(unittest.TestCase):
         self.assertEqual(
             links,
             {
-                "提交版本计划凭据": (
+                "提交NSDP凭据": (
                     "http://meetingadvisor-admin.nioint.com/nsdp/submit?state=a"
                 ),
                 "提交 Jira 凭据": (
@@ -466,7 +466,7 @@ class BotServiceTests(unittest.TestCase):
         )
         self.assertEqual(
             [item["label"] for item in message.view["actions"]],
-            ["提交版本计划凭据", "提交 Jira 凭据", "检查并继续"],
+            ["提交NSDP凭据", "提交 Jira 凭据", "检查并继续"],
         )
         self.assertIn("链接 10 分钟内有效", message.view["text"])
 
@@ -498,7 +498,7 @@ class BotServiceTests(unittest.TestCase):
         message = self.transport.dms[-1][1]
         self.assertFalse(any(a.get("url") for a in message.view["actions"]))
         text = message.view["text"]
-        self.assertIn("提交版本计划凭据：`javascript:alert(1)`", text)
+        self.assertIn("提交NSDP凭据：`javascript:alert(1)`", text)
         self.assertIn("提交 Jira 凭据：链接不可用", text)
         self.assertNotIn("链接 10 分钟内有效", text)
 

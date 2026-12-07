@@ -14,7 +14,7 @@ class JoinCredentialTests(unittest.TestCase):
 
     def test_missing_links_then_submit_and_join(self):
         reply = self.join()
-        for expected in ('授权飞书', '提交版本计划凭据', '提交 Jira 凭据',
+        for expected in ('授权飞书', '提交NSDP凭据', '提交 Jira 凭据',
                          '/nsdp/submit', '/jira/submit'):
             self.assertIn(expected, reply)
         self.assertEqual(http_get_json(
