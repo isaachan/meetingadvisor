@@ -26,6 +26,9 @@ class SupervisorSessionUseCase:
         return self.api._create_session(
             body, admission=self._admit, is_supervisor_session=True)
 
+    def list(self, owner):
+        return self.api._list_mode_sessions(owner, is_supervisor_session=True)
+
     def _admit(self, owner, binding):
         from .api import ApiError
         attendees = binding.get('attendees') or set()

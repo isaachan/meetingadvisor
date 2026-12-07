@@ -231,7 +231,7 @@ T39 是总任务，下列步骤实施时按依赖拆成可独立验证的任务�
 - [x] **SS-01 · 契约和核查**：确认实际 schema／查询及现有单 session 客户端兼容行为，落定专属模块／用例边界；更新领域规则和服务端契约，确定错误码，并落实跨账号实例识别、VC 约束、模式内复用、Bot 分流、撤权与客户端多候选限制，不要求客户端改造。
 - [x] **SS-02 · 持久化隔离**：模式字段及历史迁移，正常实例唯一索引、supervisor owner+instance 唯一索引和 claims 作用域；并发与迁移验证。
 - [x] **SS-03 · 专属用例聚合**：移除正常建会的 supervisor fallback，建立独立授权及创建用例；聚合名单管理和准入逻辑，不引入独立发行包要求。
-- [ ] **SS-04 · 查询与订阅边界**：正常列表、订阅发现、占位校验、模式内复用、VC 绑定与观测；禁止 supervisor 订阅，全量引擎恢复不漏会话。
+- [x] **SS-04 · 查询与订阅边界**：正常列表、订阅发现、占位校验、模式内复用、VC 绑定与观测；禁止 supervisor 订阅，全量引擎恢复不漏会话。
 - [ ] **SS-05 · Bot 及运维交互**：聚合专属意图处理、授权续接、多目标操作、带会议来源的结果、模式展示及名单管理。
 - [ ] **SS-06 · 服务端多 session 与现有客户端兼容**：验证同账号正常／多个 supervisor session 的服务端并存及 session 级绑定，回归现有客户端单 session API 行为；不修改客户端，不做多机现场验收。
 - [ ] **SS-07 · 统计和文档收口**：正式指标统一过滤、快照口径、旧文档更新，明确历史 `false` 的含义。
@@ -286,3 +286,7 @@ Schema v16；两种模式的实例与 VC partial unique index 分离，superviso
 ### SS-03 实施记录
 
 新增独立 supervisor 创建入口与集中准入／名单用例；正常路径仅组织者／主持人，无 supervisor fallback。移除仅按 owner+会议号的复用捷径，创建先解析具体 occurrence；技术幂等重放保持稳定。新增模式复用、撤权、伪造字段、跨场次与凭据门回归，advisor 343 项通过。全部模块及 integration 44 项通过；gateway 一项 stderr 超时诊断偶发缺字段，未改相关代码，完整 gateway 98 项复跑通过。ruff／pyright 通过。重构检查：名单管理移入 SupervisorSessionUseCase，创建／材料／引擎复用共享流程，无角色分支进入推理循环。
+
+### SS-04 实施记录
+
+普通／supervisor owner 查询分离，订阅目标仅正常模式，显式 supervisor ID 和 store 直调均拒绝订阅；投递收件人边界统一复用 approved_recipients。VC 绑定允许同 occurrence 的跨日历引用共享真实 VC，保留正常唯一性及重叠场次歧义保护；多 VC 候选按场次时间和 owner 在会证据消解，证据不唯一则 unknown。恢复仍读取全部未结束 session。advisor 352、其他全部模块与 integration 44 通过；ruff／pyright 通过。重构检查：场次证据集中在 meeting_identity，角色无关的观察者与通用生命周期不增加授权判断。

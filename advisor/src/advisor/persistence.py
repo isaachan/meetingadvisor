@@ -482,13 +482,17 @@ class SessionRepository:
             (session_id,)).fetchone()
         return dict(row) if row else None
 
-    def list_active(self, owner_open_id: str | None = None) -> list[dict]:
+    def list_active(self, owner_open_id: str | None = None, *,
+                    is_supervisor_session: bool | None = None) -> list[dict]:
         query = ("SELECT * FROM sessions WHERE phase IN ('running','paused','draining')"
                  ' ORDER BY started_at DESC')
         params: tuple = ()
         if owner_open_id is not None:
             query = query.replace('WHERE phase', 'WHERE owner_open_id=? AND phase')
             params = (owner_open_id,)
+        if is_supervisor_session is not None:
+            query = query.replace(' ORDER BY', ' AND is_supervisor_session=? ORDER BY')
+            params = (*params, int(is_supervisor_session))
         return [dict(row) for row in self.connection.execute(query, params)]
 
     def claimed_title(self, open_id: str) -> str | None:
@@ -515,10 +519,11 @@ class SessionRepository:
             'SELECT session_id,phase FROM sessions '
             "WHERE phase IN ('running','paused','draining')")]
 
-    def by_meeting_no(self, meeting_no: str) -> list[dict]:
+    def by_meeting_no(self, meeting_no: str, *, normal_only=False) -> list[dict]:
         return [dict(row) for row in self.connection.execute(
             "SELECT * FROM sessions WHERE meeting_no=? AND phase IN ('running','paused') "
-            'ORDER BY started_at DESC', (meeting_no,))]
+            + ('AND is_supervisor_session=0 ' if normal_only else '')
+            + 'ORDER BY started_at DESC', (meeting_no,))]
 
 
 class ReplyOutboxRepository:
@@ -766,7 +771,9 @@ class SubscriptionRepository:
 
     def approved_recipients(self, session_id: str, owner_open_id: str) -> tuple[str, ...]:
         rows = self.connection.execute(
-            "SELECT subscriber_open_id FROM subscriptions WHERE session_id=? AND state='approved'",
+            "SELECT sub.subscriber_open_id FROM subscriptions sub JOIN sessions s "
+            "ON s.session_id=sub.session_id WHERE sub.session_id=? AND sub.state='approved' "
+            "AND s.is_supervisor_session=0",
             (session_id,)).fetchall()
         recipients = {row['subscriber_open_id'] for row in rows}
         recipients.add(owner_open_id)  # 组织者行：建会即写入的等价物

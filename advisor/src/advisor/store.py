@@ -533,8 +533,9 @@ class SessionStore:
         return self.sessions.token(session_id)
 
     @_locked
-    def list_sessions(self, owner_open_id=None):
-        return self.sessions.list_active(owner_open_id)
+    def list_sessions(self, owner_open_id=None, *, is_supervisor_session=None):
+        return self.sessions.list_active(owner_open_id,
+                                         is_supervisor_session=is_supervisor_session)
 
     @_locked
     def claimed_session_title(self, open_id):
@@ -763,7 +764,8 @@ class SessionStore:
                 return False
             if session['vc_meeting_id'] is not None:
                 return session['vc_meeting_id'] == meeting_id
-            if tx.sessions.other_active_same_meeting(session['meeting_no'], session_id):
+            from .meeting_identity import binding_conflicts
+            if binding_conflicts(tx.connection, session, meeting_id):
                 return False
             try:
                 tx.sessions.bind_vc(session_id, meeting_id)
@@ -772,9 +774,9 @@ class SessionStore:
         return True
 
     @_locked
-    def active_sessions_by_meeting_no(self, meeting_no):
+    def active_sessions_by_meeting_no(self, meeting_no, *, normal_only=False):
         """S3 目标解析：同号全部 running/paused 会话（>1 个时上层报 meeting_ambiguous）。"""
-        return self.sessions.by_meeting_no(meeting_no)
+        return self.sessions.by_meeting_no(meeting_no, normal_only=normal_only)
 
     # -- session claims (STATE_MACHINES v2 §0) ------------------------------
 
@@ -1271,6 +1273,8 @@ class SessionStore:
         with self.unit_of_work() as tx:
             self._expire_due_requests(tx, moment)
             session = tx.sessions.require(session_id)
+            if session['is_supervisor_session']:
+                raise StateError('subscription_not_supported')
             if session['phase'] not in ('running', 'paused'):
                 raise StateError('not_found')
             if session['owner_open_id'] == subscriber_open_id:
@@ -1391,6 +1395,7 @@ class SessionStore:
                  else 'waiting' if pending else 'idle')
         sources = self.ingest.status_rows(session_id)
         return {'session_id': session_id, 'phase': session['phase'],
+                'is_supervisor_session': bool(session['is_supervisor_session']),
                 'owner_open_id': session['owner_open_id'],
                 'meeting_no': session['meeting_no'], 'title': session['title'],
                 'started_at': session['started_at'],

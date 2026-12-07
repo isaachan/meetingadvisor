@@ -191,6 +191,32 @@ class ObserverTests(unittest.TestCase):
             'SELECT count(*) FROM bot_notifications WHERE session_id=?', (self.sid,)).fetchone()[0]
         self.assertEqual(count, 1)
 
+    def test_multiple_vc_candidates_are_filtered_by_occurrence_evidence(self):
+        original_details = self.observer._details
+        self.observer._resolve = lambda number, token: ['vc-old', 'vc-1']
+        def details(identifier, token):
+            if identifier == 'vc-old':
+                return {'meeting_no': '123456789', 'start_time': NOW - 86400,
+                        'status': 3, 'participants': [{'id': 'ou_A', 'status': 2}]}
+            return original_details(identifier, token)
+        self.observer._details = details
+        self.assertEqual(self.tick()['vc_meeting_id'], 'vc-1')
+
+    def test_multiple_plausible_vc_candidates_remain_unknown(self):
+        self.observer._resolve = lambda number, token: ['vc-first', 'vc-second']
+        self.observer._details = lambda identifier, token: {
+            'meeting_no': '123456789', 'start_time': NOW,
+            'status': 2, 'participants': [{'id': 'ou_A', 'status': 2}]}
+        self.assertIsNone(self.tick()['vc_meeting_id'])
+
+    def test_supervisor_does_not_block_normal_observation_or_receive_others_presence(self):
+        self.store.create_session(owner_open_id='ou_C', meeting_no='123456789', title='special',
+            event_calendar_id='other-calendar', event_id='other-calendar/evt-ou_A', now=NOW,
+            instance_key=meeting_instance_key('123456789', 'other-calendar', 'evt-ou_A', NOW),
+            is_supervisor_session=True)
+        self.assertEqual(self.tick()['vc_meeting_id'], 'vc-1')
+        self.assertEqual(self.store.list_sessions('ou_C')[0]['phase'], 'running')
+
 
 if __name__ == '__main__':
     unittest.main()

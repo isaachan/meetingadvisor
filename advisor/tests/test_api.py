@@ -1055,3 +1055,32 @@ class ExplicitSupervisorModeTests(ApiBase):
         status, error = self.post_error('/supervisor/sessions',
             {'owner_open_id': 'ou_A', 'meeting_ref': {'no': '123456789'}}, key='needs-auth')
         self.assertEqual((status, error['error']['code']), (409, 'authorization_required'))
+
+
+class SessionModeQueryTests(ApiBase):
+    def setUp(self):
+        super().setUp()
+        self.store.put_supervisor_grant('ou_A', open_id='ou_A', enabled=True)
+        self.normal = self.join()[1]
+        self.special = self.post('/supervisor/sessions',
+            {'owner_open_id': 'ou_A', 'meeting_ref': {'no': '123456789'}}, key='special')[1]
+
+    def test_queries_are_scoped_and_status_has_boolean_mode(self):
+        normal = self.get('/sessions?owner_open_id=ou_A')[1]['sessions']
+        special = self.get('/supervisor/sessions?owner_open_id=ou_A')[1]['sessions']
+        self.assertEqual([s['session_id'] for s in normal], [self.normal['session_id']])
+        self.assertEqual([s['session_id'] for s in special], [self.special['session_id']])
+        self.assertIs(normal[0]['is_supervisor_session'], False)
+        self.assertIs(special[0]['is_supervisor_session'], True)
+        self.assertIs(self.get('/sessions/' + special[0]['session_id'] + '/status')[1]
+                      ['is_supervisor_session'], True)
+
+    def test_subscription_number_finds_only_normal_and_explicit_supervisor_is_rejected(self):
+        result = self.post('/subscription-requests',
+            {'subscriber_open_id': 'ou_B', 'meeting_no': '123456789'}, key='subscribe')[1]
+        self.assertEqual(result['session_id'], self.normal['session_id'])
+        status, error = self.post_error('/subscription-requests',
+            {'subscriber_open_id': 'ou_C', 'meeting_no': '123456789',
+             'session_id': self.special['session_id']}, key='forbidden-subscribe')
+        self.assertEqual((status, error['error']['code']), (409, 'subscription_not_supported'))
+        self.assertIsNone(self.store.active_claim('ou_C'))

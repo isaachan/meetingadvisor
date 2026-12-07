@@ -149,6 +149,7 @@ def _state_error(exc: StateError):
     mapping = {'not_found': (404, 'not_found'), 'invalid_state': (409, 'invalid_state'),
                'not_owner': (409, 'not_owner'), 'session_not_recording': (409, 'session_ended'),
                'session_claimed': (409, 'session_claimed'),
+               'subscription_not_supported': (409, 'subscription_not_supported'),
                'instance_draining': (409, 'instance_draining'),
                'instance_ended': (409, 'instance_ended'),
                'claim_conflict': (409, 'claim_conflict')}
@@ -403,12 +404,16 @@ class AdvisorApi:
     # -- sessions ------------------------------------------------------------
 
     def list_sessions(self, owner):
+        return self._list_mode_sessions(owner, is_supervisor_session=False)
+
+    def _list_mode_sessions(self, owner, *, is_supervisor_session):
         if not isinstance(owner, str) or not owner:
             raise ApiError(400, 'bad_message', 'owner_open_id required')
-        sessions = self.store.list_sessions(owner)
+        sessions = self.store.list_sessions(owner, is_supervisor_session=is_supervisor_session)
         return {'sessions': [{'session_id': s['session_id'], 'meeting_no': s['meeting_no'],
                               'title': s['title'], 'phase': s['phase'],
                               'instance_key': s['meeting_instance_key'],
+                              'is_supervisor_session': bool(s['is_supervisor_session']),
                               'started_at': s['started_at']} for s in sessions]}
 
     def public_stats(self):
@@ -607,15 +612,24 @@ class AdvisorApi:
         if not isinstance(subscriber, str) or not subscriber \
                 or not isinstance(meeting_no, str):
             raise ApiError(400, 'bad_message', 'subscriber_open_id and meeting_no required')
-        targets = self.store.active_sessions_by_meeting_no(meeting_no)
-        if not targets:
-            raise ApiError(404, 'not_found', 'meeting not currently served')
-        if len(targets) > 1:
-            raise ApiError(409, 'meeting_ambiguous',
-                           'multiple active sessions share this meeting number')
-        target = targets[0]
-        if ((body.get('session_id') and target['session_id'] != body['session_id'])
-                or (body.get('instance_key') and target['meeting_instance_key'] != body['instance_key'])):
+        if body.get('session_id'):
+            target = self.store.session(body['session_id'])
+            if target is None:
+                raise ApiError(404, 'not_found', 'unknown session')
+            if target['is_supervisor_session']:
+                raise ApiError(409, 'subscription_not_supported', 'supervisor sessions cannot be subscribed')
+            if target['meeting_no'] != meeting_no or target['phase'] not in ('running', 'paused'):
+                raise ApiError(409, 'stale_card', 'served session changed')
+        else:
+            targets = self.store.active_sessions_by_meeting_no(meeting_no, normal_only=True)
+            if body.get('instance_key'):
+                targets = [s for s in targets if s['meeting_instance_key'] == body['instance_key']]
+            if not targets:
+                raise ApiError(404, 'not_found', 'meeting not currently served')
+            if len(targets) > 1:
+                raise ApiError(409, 'meeting_ambiguous', 'multiple normal occurrences share this number')
+            target = targets[0]
+        if body.get('instance_key') and target['meeting_instance_key'] != body['instance_key']:
             raise ApiError(409, 'stale_card', 'served session changed')
         try:
             result = self.store.create_subscription_request(
@@ -889,6 +903,9 @@ def build_api_server(api: AdvisorApi, host='127.0.0.1', port=8380,
             elif parsed.path == '/meetings':
                 owner = query.get('owner_open_id', [None])[0]
                 self._run(lambda: (api.list_meetings(owner), False))
+            elif parsed.path == '/supervisor/sessions':
+                self._run(lambda: (api.supervisor_sessions.list(
+                    query.get('owner_open_id', [None])[0]), False))
             elif parsed.path == '/sessions':
                 self._run(lambda: (api.list_sessions(query.get('owner_open_id', [None])[0]), False))
             elif parsed.path == '/public-stats':

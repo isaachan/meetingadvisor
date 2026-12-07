@@ -129,26 +129,26 @@ class FeishuMeetingObserver:
         owner_ids = self._ids(owner, token)
         meeting_id = session['vc_meeting_id']
         if not meeting_id:
-            candidates = self._resolve(session['meeting_no'], token)
-            if len(candidates) != 1:
-                return  # no VC ID before owner enters, or multiple candidates
-            meeting_id = candidates[0]
-        meeting = self._details(meeting_id, token)
-        if str(meeting.get('meeting_no')) != session['meeting_no']:
-            return
-        if session['vc_meeting_id'] is None:
-            # Bind only if the owner is positively seen in this occurrence.
-            # VC scheduled start, when provided, must match the calendar slot.
-            start = _timestamp(meeting.get('start_time'))
-            try:
-                scheduled = int(session['meeting_instance_key'].rsplit('|', 1)[1])
-            except (ValueError, IndexError):
-                scheduled = 0  # migrated legacy key; no stable occurrence start
-            if start and scheduled and abs(start - scheduled) > 3600:
-                return
-            if self._presence(meeting, owner_ids) != 'present':
-                return
+            from .meeting_identity import occurrence_anchor
+            anchor = occurrence_anchor(session)
+            matches = []
+            for candidate in self._resolve(session['meeting_no'], token):
+                detail = self._details(candidate, token)
+                if str(detail.get('meeting_no')) != session['meeting_no']:
+                    continue
+                start = _timestamp(detail.get('start_time'))
+                if start and anchor and abs(start - anchor[1]) > 3600:
+                    continue
+                if self._presence(detail, owner_ids) == 'present':
+                    matches.append((candidate, detail))
+            if len(matches) != 1:
+                return  # incomplete or ambiguous evidence is always unknown
+            meeting_id, meeting = matches[0]
             if not self.store.bind_vc_meeting(session['session_id'], meeting_id):
+                return
+        else:
+            meeting = self._details(meeting_id, token)
+            if str(meeting.get('meeting_no')) != session['meeting_no']:
                 return
         status = meeting.get('status')
         presence = self._presence(meeting, owner_ids)

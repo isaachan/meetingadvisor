@@ -44,11 +44,7 @@ def record_effect(tx, operation_id, result):
 
 def session_event(tx, session_id, phase, *, reason='', now=None):
     session = dict(tx.sessions.require(session_id))
-    recipients = {session['owner_open_id']}
-    if phase != 'created':
-        recipients.update(row[0] for row in tx.connection.execute(
-            "SELECT subscriber_open_id FROM subscriptions WHERE session_id=? AND state='approved'",
-            (session_id,)))
+    recipients = tx.subscriptions.approved_recipients(session_id, session['owner_open_id'])
     emit(tx, 'session.' + phase, recipients, {
         'session_id': session_id, 'meeting_no': session['meeting_no'],
         'title': session['title'], 'phase': session['phase'], 'reason': reason,

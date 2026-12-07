@@ -102,3 +102,31 @@ class SessionModeTests(unittest.TestCase):
         self.assertTrue(all(not row['is_supervisor_session']
                             for row in migrated.list_sessions_all()))
         self.assertEqual(migrated.active_claim('A')['session_id'], 'active')
+
+    def test_account_local_calendar_references_share_real_vc_by_mode(self):
+        normal, _ = self.create(key='123456789|calendar-A/shared-event|100')
+        special, _ = self.create(owner='B', key='123456789|calendar-B/shared-event|100', special=True)
+        self.assertTrue(self.store.bind_vc_meeting(normal['session_id'], 'vc-shared'))
+        self.assertTrue(self.store.bind_vc_meeting(special['session_id'], 'vc-shared'))
+        self.assertEqual(self.store.require_session(special['session_id'])['vc_meeting_id'], 'vc-shared')
+
+    def test_distant_occurrence_does_not_block_vc_binding(self):
+        first, _ = self.create()
+        second, _ = self.create(owner='B', key='123456789|cal/next-day|86500')
+        self.assertTrue(self.store.bind_vc_meeting(first['session_id'], 'vc-day-one'))
+        self.assertTrue(self.store.bind_vc_meeting(second['session_id'], 'vc-day-two'))
+        self.assertFalse(self.store.bind_vc_meeting(second['session_id'], 'vc-day-one'))
+
+    def test_supervisor_subscription_is_rejected_at_store_boundary(self):
+        special, _ = self.create(special=True)
+        with self.assertRaisesRegex(StateError, 'subscription_not_supported'):
+            self.store.create_subscription_request(special['session_id'], 'B', now=101)
+        self.assertIsNone(self.store.active_claim('B'))
+        self.assertEqual(self.store.subscriptions_for(special['session_id']), [])
+
+    def test_subscriber_normal_claim_does_not_block_supervisor_use(self):
+        normal, _ = self.create(owner='B')
+        self.store.create_subscription_request(normal['session_id'], 'A', now=101)
+        special, _ = self.create(special=True)
+        self.assertEqual(self.store.active_claim('A')['session_id'], normal['session_id'])
+        self.assertEqual(self.store.claims_for_session(special['session_id']), [])
