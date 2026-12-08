@@ -15,7 +15,8 @@ from pathlib import Path
 from urllib import parse
 
 from .constants import (ADMIN_CALLBACK_PATH, ADMIN_LOGIN_INTENT, AUTHORIZE_URL, CALLBACK_PATH,
-                        DEFAULT_STATE_TTL_S, GUI_LOGIN_INTENT, NSDP_INTENT, NSDP_SUBMIT_PATH, SCOPES)
+                        CREDENTIALS_MANAGE_INTENT, CREDENTIALS_MANAGE_PATH, DEFAULT_STATE_TTL_S,
+                        GUI_LOGIN_INTENT, NSDP_INTENT, NSDP_SUBMIT_PATH, SCOPES)
 from .errors import AuthError
 from .state_table import StateTable
 from .storage import digest
@@ -310,3 +311,33 @@ class AuthService:
         with self.jira_store.locked(open_id):
             self.jira_store.delete(open_id)
         return {'ok': True}
+
+    # -- Combined credential management page (T42) -----------------------------
+
+    def credentials_manage_start(self, open_id):
+        """One short-lived link to a page that updates NSDP and Jira tokens."""
+        if not valid_open_id(open_id):
+            raise AuthError('oauth_invalid_open_id')
+        entry = self.states.issue(open_id, CREDENTIALS_MANAGE_INTENT,
+                                  self.base_url + CREDENTIALS_MANAGE_PATH, '')
+        return {'manage_url': f"{entry['redirect_uri']}?state={entry['state']}",
+                'state': entry['state'], 'expires_at': entry['expires_at']}
+
+    def credentials_manage_peek(self, state):
+        """Validate a manage state without consuming it (page can be reused)."""
+        entry = self.states.peek(state)
+        if entry.get('intent') != CREDENTIALS_MANAGE_INTENT:
+            raise AuthError('oauth_invalid_callback')
+        return entry
+
+    def credentials_manage_submit(self, state, provider, token):
+        """Store one provider's token; the state stays usable until it expires."""
+        entry = self.credentials_manage_peek(state)
+        if provider not in ('nsdp', 'jira'):
+            raise AuthError('nsdp_invalid_provider')
+        if not isinstance(token, str) or not token.strip():
+            raise AuthError('nsdp_invalid_token')
+        store = self.jira_store if provider == 'jira' else self.nsdp_store
+        with store.locked(entry['open_id']):
+            store.write(entry['open_id'], token.strip(), now=self.clock())
+        return {'open_id': entry['open_id'], 'provider': provider}
