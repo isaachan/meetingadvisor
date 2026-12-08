@@ -17,6 +17,7 @@ def navigation():
         action("会议列表", "meetings"),
         action("当前状态", "status"),
         action("我的订阅", "subscriptions"),
+        action("凭据管理", "credentials"),
     ]
 
 

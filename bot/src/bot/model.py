@@ -21,11 +21,13 @@ ACTIONS = (
     "deny",
     "revoke",
     "unsubscribe",
+    "credentials",
     "help",
     "explain",
     "out_of_scope",
 )
-TOPICS = ("meetings", "join", "status", "end", "subscriptions", "authorization", "supervisor")
+TOPICS = ("meetings", "join", "status", "end", "subscriptions", "authorization",
+          "credentials", "supervisor")
 SCHEMA = {
     "type": "object",
     "additionalProperties": False,

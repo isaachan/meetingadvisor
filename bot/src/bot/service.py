@@ -300,6 +300,8 @@ class BotService:
             ), None
         if name in ("help", "explain"):
             return view("会参谋", intent.reply or "选择下面的功能开始。"), None
+        if name == "credentials":
+            return self._credentials(task)
         if name in ("meetings", "status", "subscriptions", supervisor_mode.STATUS):
             return self._dispatch(
                 task, name, {"filters": intent.filters} if name == "meetings" else {}
@@ -408,9 +410,19 @@ class BotService:
             return self._status(task)
         if name == "subscriptions":
             return self._subscriptions(task)
+        if name == "credentials":
+            return self._credentials(task)
         if name == "resume":
             return self._dispatch(task, args["action"], args.get("arguments", {}))
         return plain("会参谋", "选择功能开始。"), None
+
+    def _credentials(self, task):
+        url = self.advisor.credentials_manage_url(task["actor"])
+        return view(
+            "凭据管理",
+            "打开下面的页面，可分别更新 NSDP token 和 Jira PAT。链接 10 分钟内有效。",
+            actions=[{"label": "打开凭据管理", "url": url}, *navigation()],
+        ), None
 
     def _meetings(self, task, args):
         result = self.advisor.list_meetings(task["actor"])

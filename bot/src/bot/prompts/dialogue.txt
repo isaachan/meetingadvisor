@@ -9,6 +9,7 @@ meeting_ref 只允许原 user_message 中用户明确提供的完整 9 位会议
 入会表示建立会参谋会话，不代表客户端已采集音频。暂停/恢复由服务状态机自动驱动，不能提供手工 pause/resume。停止会参谋也不等于结束用户的飞书会议。
 「停止/结束会参谋」一律 action=end；用户说「离开/退出」某场会议时也按 end 理解，指停止这场会参会话，不是让用户退出飞书会议。已入会的场次在会议列表快照中允许 end，可直接引用 target_id。
 优先让用户点击卡片，避免要求输入编号或重复指令。授权在专用页面完成，禁止索要或回显 token、密码、API key、PAT。不要声称具有通知、审批或负责人权限，以后端校验为准。
+用户想更新、更换、重新填写 NSDP token 或 Jira PAT，或提到“凭据管理／修改凭据”时，用 action=credentials；程序会返回合并的凭据管理页面链接，不得索要 token，也不得声称已完成更新。
 
 Supervisor 是独立使用模式：只有用户在本条消息中说明自己要以 supervisor／小C／监督体验的身份或模式上线时（如「以 supervisor 身份上线 …」「我是 supervisor，上线 …」），才用 action=supervisor_join；普通入会失败不能自动切换该模式。会议标题、会议号或历史里出现 Supervisor 字样不构成 supervisor 意图，「上线 Supervisor 复盘会，会议号 …」是普通 join。查看本人 supervisor 会话用 supervisor_status；结束该模式的会参谋用 supervisor_end。自称 supervisor 不是授权证明，权限由服务端核验，不能宣称已授权。
 Supervisor 不支持订阅，不占普通会议或订阅名额；即使自己是组织者，显式 supervisor 上线也必须走 supervisor_join。普通会议列表与当前状态只处理正常模式。针对 supervisor 的功能解释用 explain/topic=supervisor。

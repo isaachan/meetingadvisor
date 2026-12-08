@@ -74,6 +74,11 @@ class AdvisorClient:
     def list_meetings(self, owner_open_id):
         return self._call("GET", f"/meetings?owner_open_id={owner_open_id}")
 
+    def credentials_manage_url(self, owner_open_id):
+        return self._call(
+            "POST", "/credentials/manage-url", {"open_id": owner_open_id}
+        )["manage_url"]
+
     def list_sessions(self, owner_open_id):
         return self._call("GET", f"/sessions?owner_open_id={owner_open_id}")
 

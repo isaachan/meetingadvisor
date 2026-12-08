@@ -77,6 +77,11 @@ class FakeAdvisor:
             raise self.error
         return {"meetings": self.meetings}
 
+    def credentials_manage_url(self, actor):
+        if self.error:
+            raise self.error
+        return f"http://meetingadvisor-admin.nioint.com/credentials/manage?state={actor}"
+
     def list_sessions(self, actor):
         return {"sessions": self.sessions}
 
@@ -443,6 +448,36 @@ class BotServiceTests(unittest.TestCase):
         self.assertFalse(self.advisor.calls)
         self.say("帮我开启 123456789")
         self.assertEqual(self.advisor.calls[-1][3]["meeting_no"], "123456789")
+
+    def test_navigation_includes_credentials(self):
+        message = self.say()
+        self.assertIn("凭据管理", [a["label"] for a in message.view["actions"]])
+
+    def test_natural_language_credentials_returns_page_link(self):
+        self.model.intent = Intent("credentials", reply="好")
+        message = self.say("我要更新 Jira 的 token")
+        self.assertEqual(message.view["title"], "凭据管理")
+        links = [a for a in message.view["actions"] if a.get("url")]
+        self.assertEqual(links[0]["label"], "打开凭据管理")
+        self.assertIn("/credentials/manage?state=ou_A", links[0]["url"])
+        self.assertIn("凭据管理", [a["label"] for a in message.view["actions"]])
+
+    def test_credentials_nav_button_opens_page_link(self):
+        message = self.say()
+        button = next(a for a in message.view["actions"] if a["label"] == "凭据管理")
+        self.click(button)
+        self.assertTrue(self.bot.process_once())
+        card = self.transport.dms[-1][1]
+        self.assertTrue(
+            any("/credentials/manage?state=ou_A" in a.get("url", "")
+                for a in card.view["actions"])
+        )
+
+    def test_credentials_auth_unavailable_is_explained(self):
+        self.model.intent = Intent("credentials", reply="好")
+        self.advisor.error = AdvisorApiError(409, "auth_unavailable", "down")
+        message = self.say("更新凭据")
+        self.assertIn("授权服务暂时不可用", str(message))
 
     def test_unrelated_input_is_not_answered(self):
         self.model.intent = Intent("out_of_scope", reply="通用问题的答案")
