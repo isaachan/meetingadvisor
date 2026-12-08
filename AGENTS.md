@@ -2,7 +2,7 @@
 
 ## 会参谋标准流程
 
-- 所有做的事情，都要落到 `TODO.md` 里的一条 task；
+- 所有做的事情，都要落到 `TODO.md` 里的一条 task；例外：Uncle Bob Review 不用写TODO，但是要把review结果写到 docs/plans 下，题目是 `UNCLE_BOB_REVIEW_yyyy_mm_dd.md`；
 - 简单的 task：在 `TODO.md` 里简单写一条即可；
 - 复杂的 task：在 `TODO.md` 里写一条 reference（指向计划文档），具体实现细节放到 `docs/plans` 目录下的独立文件；若非常复杂，则放到 `docs/plans` 下的独立目录；
 - 当用户说“加个TODO”时，仅将指定的待办事项添加到 `TODO.md` 文件中，不得在当前轮次中实现该TODO;
