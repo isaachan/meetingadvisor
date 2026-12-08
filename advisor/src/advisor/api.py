@@ -216,6 +216,16 @@ class AdvisorApi:
         except CalendarError as exc:
             raise ApiError(409, exc.code, 'calendar read failed') from None
 
+    def credentials_manage_link(self, owner):
+        """Mint a short-lived link to the combined credential page (T42)."""
+        if not isinstance(owner, str) or not owner:
+            raise ApiError(400, 'bad_message', 'owner_open_id required')
+        try:
+            url = self.auth.credentials_manage_url(owner)
+        except AuthUnavailable:
+            raise ApiError(409, 'auth_unavailable', 'auth node unreachable') from None
+        return {'manage_url': url}
+
     # -- sessions ------------------------------------------------------------
 
     def list_sessions(self, owner):
@@ -808,6 +818,8 @@ def build_api_server(api: AdvisorApi, host='127.0.0.1', port=8380,
                 return
 
             def run(body):
+                if parsed.path == '/credentials/manage-url':
+                    return api.credentials_manage_link(body.get('open_id')), False
                 if parsed.path == '/supervisor/sessions':
                     return api.with_idempotency(
                         key, 'create_supervisor_session', body,

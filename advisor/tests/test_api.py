@@ -38,6 +38,11 @@ class FakeAuth:
     def get_jira_token(self, open_id):
         return {'token': 'jira-token'}
 
+    def credentials_manage_url(self, open_id):
+        if self.mode == 'auth_down':
+            raise AuthUnavailable('test')
+        return f'https://auth.internal/credentials/manage?state={open_id}'
+
     def user_profile(self, open_id):
         if self.mode == 'auth_down':
             raise AuthUnavailable('test')
@@ -949,6 +954,23 @@ class MeetingsApiTests(ApiBase):
             self.assertEqual(exc.code, 409)
             payload = json.loads(exc.read())
             self.assertEqual(payload['error']['code'], 'authorization_required')
+
+
+class CredentialsManageTests(ApiBase):
+    def test_mints_manage_link(self):
+        status, body = self.post('/credentials/manage-url', {'open_id': 'ou_A'})
+        self.assertEqual(status, 200)
+        self.assertTrue(body['manage_url'].startswith(
+            'https://auth.internal/credentials/manage?state='))
+
+    def test_requires_owner(self):
+        status, body = self.post_error('/credentials/manage-url', {})
+        self.assertEqual((status, body['error']['code']), (400, 'bad_message'))
+
+    def test_auth_unavailable(self):
+        self.auth.mode = 'auth_down'
+        status, body = self.post_error('/credentials/manage-url', {'open_id': 'ou_A'})
+        self.assertEqual((status, body['error']['code']), (409, 'auth_unavailable'))
 
 
 class ApiAccessLogTests(ApiBase):

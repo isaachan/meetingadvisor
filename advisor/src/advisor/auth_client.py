@@ -77,6 +77,14 @@ class HttpAuthClient:
                             {'open_id': open_id, 'provider': 'jira'})
         return result['submit_url']
 
+    def credentials_manage_url(self, open_id):
+        """Short-lived link to the combined NSDP/Jira credential page (T42)."""
+        try:
+            result = self._call('POST', '/credentials/manage/start', {'open_id': open_id})
+        except (error.HTTPError, error.URLError, OSError, ValueError) as exc:
+            raise AuthUnavailable('manage_start') from exc
+        return result['manage_url']
+
     def get_nsdp_token(self, open_id):
         """Returns {'token', 'updated_at'} or raises AuthorizationRequired
         (url = one-shot submit link) / AuthUnavailable."""
