@@ -1,21 +1,107 @@
 const scenarios = [
   {
-    label: '场景 01 · 评审会',
+    label: '场景 01 · 上线并收到建议',
     steps: [
-      ['大家准备敲定发布时间', '讨论已经来到发布时间，但灰度策略还没有被确认。'],
-      ['会参谋结合会议材料', '议程附带的发布计划写了回滚方案，却没有写清首批用户范围。'],
-      ['飞书私聊收到建议', '建议先确认首批灰度用户和放量条件，再决定具体发布时间。'],
+      {
+        type: 'card',
+        meta: '会议列表',
+        title: '产品发布评审',
+        body: '12-08 14:00–15:00 · 会议号 884 201 · 进行中 · 你是组织者',
+        actions: [{ label: '上线', primary: true }],
+      },
+      {
+        type: 'card',
+        meta: '需要完成授权',
+        title: '先完成授权，再继续上线',
+        body: '上线需要飞书授权。请在授权页面完成操作，然后点击「检查并继续」。链接 10 分钟内有效。',
+        actions: [{ label: '授权飞书' }, { label: '检查并继续' }],
+      },
+      {
+        type: 'text',
+        meta: '入会成功',
+        title: '会参谋会话已建立',
+        body: '「上线」只代表会话建立，尚未开始采集。请确保会参谋客户端已开启，采集状态可在「当前状态」查看。',
+      },
+      {
+        type: 'card',
+        meta: '当前状态',
+        title: '会议进行中',
+        body: '客户端采集连接已建立，会参谋开始结合实时讨论和会议材料。',
+        actions: [{ label: '停止会参谋', danger: true }],
+      },
+      {
+        type: 'text',
+        meta: '会中建议 · 飞书私聊',
+        title: '建议先确认灰度范围，再定发布时间。',
+        body: '发布计划已有回滚方案，但还没明确首批用户范围和放量条件。',
+      },
     ],
   },
   {
-    label: '场景 02 · 授权订阅',
+    label: '场景 02 · 申请与审批订阅',
     steps: [
-      ['参会者通过飞书提交申请', '参会者私聊会参谋，申请订阅本场会议的回答。'],
-      ['会话发起人收到审批卡片', '会话发起人在飞书私聊中同意或拒绝这次申请。'],
-      ['批准后，参会者收到后续回答', '订阅从批准后生效，不补发历史回答，也不提供完整字幕或录音。'],
+      {
+        type: 'card',
+        meta: '会议列表 · 非组织者',
+        title: '产品发布评审',
+        body: '你不是组织者，可以申请订阅本场会议的会中建议。',
+        actions: [{ label: '订阅', primary: true }],
+      },
+      {
+        type: 'text',
+        meta: '订阅申请已提交',
+        title: '等待会议负责人同意',
+        body: '批准后才会收到之后的新回答。',
+      },
+      {
+        type: 'card',
+        meta: '订阅申请 · 负责人私聊',
+        title: '李明申请接收「产品发布评审」的会参谋回答',
+        body: '会议号 884 201',
+        actions: [{ label: '同意', primary: true }, { label: '拒绝' }],
+      },
+      {
+        type: 'text',
+        meta: '订阅结果',
+        title: '已批准订阅',
+        body: '之后的新回答会发送给对方；不补发历史回答，也不提供完整字幕或录音。',
+      },
+    ],
+  },
+  {
+    label: '场景 03 · 结束使用',
+    steps: [
+      {
+        type: 'card',
+        meta: '会议列表 · 组织者',
+        title: '产品发布评审',
+        body: '会参谋正在进行中。确认后停止会参谋，但不会退出飞书会议。',
+        actions: [{ label: '离开', danger: true }],
+      },
+      {
+        type: 'text',
+        meta: '操作结果',
+        title: '会参谋已停止',
+        body: '「离开」只停止会参谋，你仍在飞书会议中。',
+      },
+      {
+        type: 'card',
+        meta: '我的订阅 · 订阅者',
+        title: '产品发布评审',
+        body: '已订阅，会接收之后的新回答。',
+        actions: [{ label: '退订', danger: true }],
+      },
+      {
+        type: 'text',
+        meta: '操作结果',
+        title: '已取消订阅',
+        body: '不再接收新的回答。',
+      },
     ],
   },
 ];
+
+const typeLabels = { card: '交互卡片', text: '纯文本结果' };
 
 const byId = (id) => document.getElementById(id);
 const demoButtons = [...document.querySelectorAll('[data-demo]')];
@@ -26,10 +112,23 @@ let stepIndex = 0;
 
 function renderDemo() {
   const { label, steps } = scenarios[sceneIndex];
-  const [title, body] = steps[stepIndex];
+  const step = steps[stepIndex];
   byId('scene-label').textContent = label;
-  byId('scene-title').textContent = title;
-  byId('scene-body').textContent = body;
+  const type = byId('scene-type');
+  type.textContent = typeLabels[step.type];
+  type.className = `tag ${step.type}`;
+  byId('scene-meta').textContent = step.meta;
+  byId('scene-title').textContent = step.title;
+  byId('scene-body').textContent = step.body;
+  const actions = byId('scene-buttons');
+  const buttons = step.actions || [];
+  actions.replaceChildren(...buttons.map(({ label: text, primary, danger }) => {
+    const button = document.createElement('span');
+    button.className = 'mock-btn' + (primary ? ' primary' : '') + (danger ? ' danger' : '');
+    button.textContent = text;
+    return button;
+  }));
+  actions.hidden = buttons.length === 0;
   byId('scene-count').textContent = `${formatStep(stepIndex + 1)} / ${formatStep(steps.length)}`;
   next.textContent = stepIndex === steps.length - 1 ? '重新演示 ↻' : '下一步 →';
   demoButtons.forEach((button) => {
