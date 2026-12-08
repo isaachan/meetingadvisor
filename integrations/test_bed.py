@@ -186,7 +186,8 @@ class FakeImBus:
                     m for actor, m in self.dms[before_dms:]
                     if actor == open_id
                     and message_title(m) in (
-                        '入会成功','操作结果','操作未完成','需要完成授权'
+                        '入会成功','操作结果','操作未完成',
+                        '开始使用会参谋','需要完成授权'
                     )
                 ]
                 reply = (

@@ -14,6 +14,7 @@ from .cards import action, navigation, plain, plain_text, view
 from .commands import CommandError, parse_meeting_reference
 from meeting_shared.jsonlog import log_context
 from .model import ModelUnavailable
+from .onboarding import INTRO_TEXT, INTRO_TITLE
 from .render import DeliveryRejected, OutboundMessage, escape_md, meeting_header
 from .runtime import DialogueStore, ExpiredAction
 from . import supervisor_mode
@@ -660,6 +661,7 @@ class BotService:
             "jira": "提交 Jira 凭据",
         }
         missing = extra.get("missing_credentials") or [extra]
+        intro = "feishu" in {item.get("provider") for item in missing}
         actions, unlinked, linked = [], [], False
         for item in missing:
             label = labels.get(item.get("provider"), "前往授权")
@@ -671,7 +673,9 @@ class BotService:
                 unlinked.append((label, url.strip() if isinstance(url, str) else ""))
         if resume:
             actions.append(action("检查并继续", "resume", resume))
-        lines = ["请在授权页面完成操作，然后点击「检查并继续」。"]
+        lines = []
+        if not intro:
+            lines.append("请在授权页面完成操作，然后点击「检查并继续」。")
         if linked:
             lines.append("链接 10 分钟内有效。")
         if unlinked:
@@ -682,6 +686,9 @@ class BotService:
                 else f"- {label}：链接不可用"
                 for label, url in unlinked
             )
+        if intro:
+            text = INTRO_TEXT + ("\n\n" + "\n".join(lines) if lines else "")
+            return view(INTRO_TITLE, text, actions=actions)
         return view("需要完成授权", "\n".join(lines), actions=actions)
 
     def _notification_view(self, kind, payload, actor):

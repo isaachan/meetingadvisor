@@ -131,7 +131,7 @@ class BotDialogueIntegrationTests(unittest.TestCase):
             "meeting_ref": "123456789",
         }
         bed.bus.user_says(bed.service, "ou_A", "请开启 123456789 的会参谋")
-        card = self.wait_card("需要完成授权")
+        card = self.wait_card("开始使用会参谋")
         bed.authorize("ou_A")
         resume = next(a for a in card.view["actions"] if a["label"] == "检查并继续")
         bed.service.handle_card("ou_A", resume["value"], "resume-one")
@@ -210,7 +210,7 @@ class BotDialogueIntegrationTests(unittest.TestCase):
         rejected = bed.bus.user_says(bed.service, 'ou_B', '以 supervisor 身份上线 123456789')
         self.assertIn('尚未获授权', str(rejected))
         bed.bus.user_says(bed.service, 'ou_A', '以 supervisor 身份上线 123456789')
-        authorization = self.wait_card('需要完成授权')
+        authorization = self.wait_card('开始使用会参谋')
         self.assertIn('Supervisor', str(authorization))
         bed.authorize('ou_A')
         # Continuation is persisted across a Bot restart; no new LLM routing call.

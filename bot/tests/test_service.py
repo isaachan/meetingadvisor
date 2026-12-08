@@ -584,6 +584,74 @@ class BotServiceTests(unittest.TestCase):
         )
         self.assertIn("链接 10 分钟内有效", message.view["text"])
 
+    def test_authorization_card_introduces_bot_when_feishu_missing(self):
+        self.advisor.notifications = [
+            {
+                "uuid": "n-auth-intro",
+                "recipient": "ou_A",
+                "kind": "operation.authorization_required",
+                "payload": json.dumps(
+                    {
+                        "action": "join",
+                        "arguments": {"meeting_no": "123456789"},
+                        "error": {
+                            "code": "authorization_required",
+                            "missing_credentials": [
+                                {
+                                    "provider": "feishu",
+                                    "authorize_url": "https://auth.example/join",
+                                },
+                                {
+                                    "provider": "jira",
+                                    "submit_url": "https://auth.example/jira",
+                                },
+                            ],
+                        },
+                    }
+                ),
+            }
+        ]
+        self.bot.poll_once()
+        message = self.transport.dms[-1][1]
+        self.assertEqual(message.view["title"], "开始使用会参谋")
+        self.assertIn("只能在 laptop 上使用", message.view["text"])
+        self.assertIn("不支持手机", message.view["text"])
+        self.assertIn("参会者无需安装客户端", message.view["text"])
+        self.assertNotIn("采集", message.view["text"])
+        self.assertEqual(
+            [item["label"] for item in message.view["actions"]],
+            ["授权飞书", "提交 Jira 凭据", "检查并继续"],
+        )
+
+    def test_authorization_card_without_feishu_has_no_intro(self):
+        self.advisor.notifications = [
+            {
+                "uuid": "n-auth-no-intro",
+                "recipient": "ou_A",
+                "kind": "operation.authorization_required",
+                "payload": json.dumps(
+                    {
+                        "action": "join",
+                        "arguments": {"meeting_no": "123456789"},
+                        "error": {
+                            "code": "authorization_required",
+                            "missing_credentials": [
+                                {
+                                    "provider": "jira",
+                                    "submit_url": "https://auth.example/jira",
+                                }
+                            ],
+                        },
+                    }
+                ),
+            }
+        ]
+        self.bot.poll_once()
+        message = self.transport.dms[-1][1]
+        self.assertEqual(message.view["title"], "需要完成授权")
+        self.assertNotIn("laptop", message.view["text"])
+        self.assertIn("请在授权页面完成操作", message.view["text"])
+
     def test_authorization_card_lists_unrenderable_links_as_copyable_text(self):
         self.advisor.notifications = [
             {
