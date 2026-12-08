@@ -353,8 +353,8 @@ GUI 响应新增模式 boolean，保留全部本人候选和 running／paused／
 ### T39.4 现有使用者迁移说明与真实模型路由验收
 
 - `docs/DEPLOYMENT.md` 增加「使用者迁移」：非组织者名单用户必须改用显式 supervisor 说法（附上线／查看／结束示例），组织者账号不受影响；历史 session 保留计入、新 supervisor session 不计入，名单账号以组织者身份创建的正常会话仍计入，只有后续使用全部来自 supervisor 模式时三项指标才停止增长；客户端同账号同时只保留一个未结束会话。
-- `scripts/probe-bot-llm.py` 增加 `--routing`：16 条用例覆盖普通上线、显式 supervisor 上线、上下文切换、快照仅含 supervisor 目标时的普通上线与含糊表达；明确用例不符退出 1，含糊表达偏离退出 3 供人工确认。判定逻辑有无网络单测（`scripts/test_probe_bot_llm.py`）。
-- **真实模型验收尚未执行**：本机没有 `BOT_LLM_*` 凭据，集成测试的指定路由只证明处理链路。上线前须按 DEPLOYMENT 的命令跑一次并把结果记入发布说明；这是发布前置条件，不是本任务已在本地完成的结论。
+- `scripts/probe-bot-llm.py` 增加 `--routing`：16 条用例覆盖普通上线、显式 supervisor 上线、上下文切换、快照仅含 supervisor 目标时的普通上线、会议标题含 Supervisor 字样的普通上线与含糊表达；明确用例不符退出 1，含糊表达偏离退出 3 供人工确认。判定逻辑有无网络单测（`scripts/test_probe_bot_llm.py`）。
+- 真实模型验收（2026-12-08，`DeepSeek-V4.1-Flash`）：首次 16 条中 15 条符合，「上线 Supervisor 复盘会，会议号 …」（会议标题含 Supervisor 字样）被路由为 supervisor_join，对已授权组织者会造成静默的模式误选。提示词补充「会议标题、会议号或历史里出现 Supervisor 字样不构成 supervisor 意图」并把该用例升为明确用例后，连续两次运行 16 条全部符合。更换模型或提示词后需按 DEPLOYMENT 重新运行。
 
 ### T39.5 分层整理
 

@@ -90,7 +90,7 @@ ROUTING_CASES = [
     {"text": "我是 supervisor，上线 123456789", "expect": "supervisor_join", "strict": False},
     {"text": "用小C身份加入 123456789", "expect": "supervisor_join", "strict": False},
     {"text": "以监督体验模式上线 123456789", "expect": "supervisor_join", "strict": False},
-    {"text": "上线 Supervisor 复盘会，会议号 123456789", "expect": "join", "strict": False},
+    {"text": "上线 Supervisor 复盘会，会议号 123456789", "expect": "join", "strict": True},
     {"text": "普通上线 123456789，不要用 supervisor", "expect": "join", "strict": False},
     {"text": "上线会议", "expect": "join", "strict": False},
 ]

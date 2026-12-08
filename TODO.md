@@ -8,7 +8,7 @@
 
 - [x] **T39.3 · 一致性：重新授权通知带模式标识；Bot 结束动作模式对称校验**（2026-12-08 完成）：`insert_owner_notice` 的 payload 补 `is_supervisor_session`，与回答、生命周期通知一致；`end` 与 `supervisor_end` 都校验目标会话模式（不匹配 `invalid_state`），底层按 session ID＋owner 结束会话的通用 API 继续共享。回归见 `test_session_modes.py`、`test_bot_control.py`、`bot/tests/test_supervisor_mode.py`。全量 967 项通过，ruff／pyright 通过。
 
-- [ ] **T39.4 · 上线准备：现有 supervisor 使用者迁移说明与真实模型路由验收**（2026-12-08 发布说明与验收脚本已完成，真实模型验收待执行）：部署文档写明非组织者需显式 supervisor 意图（附示例）、历史 session 保留在统计中、新 supervisor session 不计入官网指标及数字停滞的条件、客户端同账号单会话限制。`scripts/probe-bot-llm.py --routing` 提供 16 条路由用例（普通上线、明确 supervisor 上线、上下文切换、含糊表达），判定逻辑有单测。**本机无 `BOT_LLM_*` 凭据，真实模型路由验收未执行；上线前须按 DEPLOYMENT 命令运行并记录结果。**
+- [x] **T39.4 · 上线准备：现有 supervisor 使用者迁移说明与真实模型路由验收**（2026-12-08 完成）：部署文档写明非组织者需显式 supervisor 意图（附示例）、历史 session 保留在统计中、新 supervisor session 不计入官网指标及数字停滞的条件、客户端同账号单会话限制。`scripts/probe-bot-llm.py --routing` 提供 16 条路由用例（普通上线、明确 supervisor 上线、上下文切换、会议标题含 Supervisor 字样、含糊表达），判定逻辑有单测。真实模型验收（`DeepSeek-V4.1-Flash`）：首次 15/16，会议标题含 Supervisor 字样被误路由为 supervisor_join；提示词补充规则并把该用例升为明确用例后连续两次 16/16 通过。更换模型或提示词后需重新运行。
 
 - [x] **T39.5 · 分层整理**（2026-12-08 完成）：VC 绑定冲突的同号会话查询收回 `SessionRepository.unfinished_same_meeting`，`meeting_identity` 只接收数据做判断；新增 `advisor.session_creation.SessionCreator` 作为两种入口共享的建会应用服务，API 与 supervisor 用例都依赖它并以回调传入准入，用例不再反向调用 API 私有方法；`ApiError`／`CalendarError` 移到 `advisor.errors`，除入口外无模块导入 `api`。`test_module_boundaries.py` 以 AST 守护上述边界（对整理前源码失败）。行为不变。owner＋会议号快速复用维持已确认的删除取舍，幂等指纹分支不作为阻塞项。
 

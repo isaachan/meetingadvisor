@@ -48,7 +48,9 @@ class RoutingTableTests(unittest.TestCase):
                          {(True, "join"), (False, "supervisor_join")})
         snapshot_case = next(case for case in cases if case.get("snapshot"))
         self.assertEqual((snapshot_case["expect"], snapshot_case["strict"]), ("join", True))
-        self.assertEqual(len([case for case in cases if not case["strict"]]), 6)
+        self.assertEqual(len([case for case in cases if not case["strict"]]), 5)
+        titled = next(case for case in cases if "Supervisor 复盘会" in case["text"])
+        self.assertEqual((titled["expect"], titled["strict"]), ("join", True))
 
     def test_verdicts_separate_strict_failures_from_ambiguous_deviations(self):
         strict = {"text": "x", "expect": "join", "strict": True}

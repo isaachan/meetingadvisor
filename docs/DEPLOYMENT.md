@@ -192,4 +192,6 @@ python3 scripts/probe-bot-llm.py            # 连通性 + 意图协议，一次�
 python3 scripts/probe-bot-llm.py --routing  # 16 条路由用例
 ```
 
-`--routing` 覆盖普通上线、显式 supervisor 上线、上下文切换（supervisor 上下文后普通上线／普通上下文后 supervisor 上线）、快照里只有 supervisor 目标时的普通上线，以及含糊表达（「我是 supervisor，上线 …」「上线 Supervisor 复盘会 …」等）。退出码：0 全部符合；1 请求失败或明确用例不符（不得上线）；3 仅含糊表达偏离预期，需人工确认后决定是否调整提示词。不带 `--routing` 的探针行为不变。
+`--routing` 覆盖普通上线、显式 supervisor 上线、上下文切换（supervisor 上下文后普通上线／普通上下文后 supervisor 上线）、快照里只有 supervisor 目标时的普通上线、会议标题含 Supervisor 字样的普通上线，以及含糊表达（「我是 supervisor，上线 …」「上线会议」等）。退出码：0 全部符合；1 请求失败或明确用例不符（不得上线）；3 仅含糊表达偏离预期，需人工确认后决定是否调整提示词。不带 `--routing` 的探针行为不变。
+
+验收记录（2026-12-08，模型 `DeepSeek-V4.1-Flash`）：首次运行 16 条中 15 条符合，「上线 Supervisor 复盘会，会议号 …」被路由为 supervisor_join。据此在提示词中明确「会议标题、会议号或历史里出现 Supervisor 字样不构成 supervisor 意图」，并把该用例升为明确用例；随后连续两次运行 16 条全部符合。更换模型或修改提示词后需重新运行。
