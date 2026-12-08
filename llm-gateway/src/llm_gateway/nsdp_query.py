@@ -57,7 +57,7 @@ class NsdpQuery:
         if token is None:
             token = self.credential_provider(owner)
         if not isinstance(token, str) or not token:
-            raise QueryError('authorization_required')
+            raise QueryError('credential_missing')
         # noam may cache responses. Isolate both its configuration and cache
         # per invocation so a query cannot reuse another organizer's data.
         with tempfile.TemporaryDirectory(prefix='gateway-nsdp-') as directory:

@@ -10,11 +10,12 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import Mock
 
 from llm_gateway.backends.opencode import OpenCodeBackend
 from llm_gateway.catalog import MeetingCatalogs
-from llm_gateway.nsdp_query import NsdpQuery
-from llm_gateway.nsdp_tool_server import credential_provider
+from llm_gateway.nsdp_query import NsdpQuery, QueryError
+from llm_gateway.nsdp_tool_server import credential_provider, handle
 
 
 class AuthHandler(BaseHTTPRequestHandler):
@@ -72,6 +73,36 @@ class NsdpIntegrationTests(unittest.TestCase):
         self.assertFalse(result['isError'])
         self.assertIn('2026-12-01', result['content'][0]['text'])
         self.assertNotIn('synthetic-token', stdout + stderr)
+        self.assertEqual(AuthHandler.paths, ['/credentials/ou_A/token?provider=nsdp'])
+
+    def test_missing_nsdp_skips_noam_and_cached_lookup_but_jira_still_requires_auth(self):
+        AuthHandler.status = 404
+        run = Mock()
+        query = NsdpQuery(credential_provider(self.auth_url), run=run)
+        message = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {
+            'name': 'lookup_release', 'arguments': {'release': 'BL1.5.0'}}}
+        cache = Mock()
+        for candidate in (None, cache):
+            result = handle(message, owner='ou_A', query=query, cache=candidate)['result']
+            self.assertTrue(result['isError'])
+            self.assertEqual(result['content'][0]['text'], 'NSDP query failed: credential_missing')
+        run.assert_not_called()
+        cache.lookup.assert_not_called()
+        cache.invalidate.assert_called_once_with('ou_A')
+        with self.assertRaisesRegex(QueryError, '^authorization_required$'):
+            credential_provider(self.auth_url, provider='jira')('ou_A')
+
+    def test_missing_nsdp_catalog_is_skipped_without_warning(self):
+        AuthHandler.status = 404
+        run = Mock()
+        query = NsdpQuery(credential_provider(self.auth_url), run=run)
+        catalogs = MeetingCatalogs(self.root / 'catalog.sqlite3', query)
+        self.addCleanup(catalogs.close)
+        with self.assertNoLogs('llm_gateway.catalog', level='WARNING'):
+            catalogs.prepare('s-a', 'ou_A')
+            catalogs.pool.shutdown(wait=True)
+        self.assertIsNone(catalogs.get('s-a', 'ou_A'))
+        run.assert_not_called()
         self.assertEqual(AuthHandler.paths, ['/credentials/ou_A/token?provider=nsdp'])
 
     def test_mcp_subprocess_reuses_owner_result_and_records_stages(self):
@@ -224,7 +255,7 @@ class NsdpIntegrationTests(unittest.TestCase):
                             and '2026-12-01' in str(output) for args, output in verified), verified)
 
     @unittest.skipUnless(os.environ.get('LIVE_OPENCODE_TEST') == '1', 'requires real OpenCode model')
-    def test_real_opencode_reports_missing_authorization(self):
+    def test_real_opencode_missing_credential_does_not_request_reauthorization(self):
         AuthHandler.status = 404
         backend = OpenCodeBackend(executable='opencode', model='zai-coding-plan/glm-5.3',
                                   auth_path=None, runtime_base=self.root,
@@ -234,7 +265,8 @@ class NsdpIntegrationTests(unittest.TestCase):
                        {'generation': 1, 'captions': [], 'fresh_input_keys': [],
                         'reply_allowed_keys': []}, deadline_seconds=90,
                        stop_event=threading.Event(), metadata={'owner_open_id': 'ou_A'})
-        self.assertIn('nsdp_authorization_required', backend.tool_events)
+        self.assertIn('/credentials/ou_A/token?provider=nsdp', AuthHandler.paths)
+        self.assertNotIn('nsdp_authorization_required', backend.tool_events)
 
 
 if __name__ == '__main__':

@@ -2,6 +2,8 @@
 
 # Advisor 内部 API 契约（bot ↔ advisor）
 
+> **v2.17（2026-12-08）**：普通和 Supervisor 入会（新建或复用）只检查飞书 OAuth 和 Jira PAT。NSDP token 可选，缺失不进入 `missing_credentials`；会中缺少 NSDP token 不触发授权通知，已有凭据被 NSDP 拒绝（401）时仍按原规则通知。本条更新下文 v1.6／v2.10 的入会规则。
+
 > **v2.15（2026-12-05）**：幂等键绑定请求指纹（修复 review #1）——advisor 现在的 `idempotency` 记录 `digest([接口/路径参数, 请求体])`；同 `X-Idempotency-Key` 同请求照旧重放，同 key 不同请求改为 409 `operation_conflict`，不再把前一个响应错发。schema v15 新增 `idempotency.fingerprint`（历史行 NULL 时兼容重放）。语义与 §11 `bot_operations` 的 fingerprint 校验对齐。
 > **v2.14（2026-12-04）**：新增 §12 官网公开统计 `GET /public-stats`（additive）：只返回四个聚合值，由生产 nginx 仅放行官网服务器 IP；官网服务器定时拉取后静态发布，见 [PUBLIC_STATS](../plans/PUBLIC_STATS.md)。
 > **v2.13（2026-12-03）**：§3.1 `GET /sessions` 每项新增 `instance_key`（即会话的 `meeting_instance_key`，additive）：bot 用它与 `GET /meetings` 的场次 `instance_key` 精确匹配"已入会"场次，在会议列表对已入会场次展示「停止会参谋」按钮。忽略该字段的消费端不受影响。advisor/bot 同仓同步。
@@ -74,7 +76,7 @@
 
 ## 2. `POST /sessions` —— 入会（S1）
 
-凭据缺失返回 409 `authorization_required`，`error.missing_credentials` 按 `feishu`、`nsdp`、`jira` 顺序列出缺失项；飞书项含 `authorize_url`，其他项含 `submit_url`。兼容旧客户端，首项同时复制到 `error` 顶层。链接仅发组织者，不含 token；提交链接一次性且有效期 10 分钟。检查先于新建或复用会话；提交本身不验活，NSDP/Jira 失效在实际查询时报告。
+必需凭据缺失返回 409 `authorization_required`，`error.missing_credentials` 按 `feishu`、`jira` 顺序列出缺失项；飞书项含 `authorize_url`，Jira 项含 `submit_url`。兼容旧客户端，首项同时复制到 `error` 顶层。链接仅发会话负责人，不含 token；提交链接一次性且有效期 10 分钟。检查先于新建或复用会话，Supervisor 入会同样适用。NSDP 不参与入会检查；NSDP/Jira 提交本身不验活，失效在实际查询时报告。
 
 ```json
 {"owner_open_id": "ou_A", "meeting_ref": {"no": "123456789", "password": ""},

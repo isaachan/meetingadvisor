@@ -357,7 +357,7 @@ CLI `--json` 与 Web 结果都来自 advisor DB 的只读查询。Web 结果面�
 
 | 现象 | 处理 |
 |---|---|
-| `authorization_required: join credentials missing` | 先 `submit-tokens`，或给命令传 `--nsdp-token-file`/`--jira-token-file`。 |
+| `authorization_required: join credentials missing` | 检查飞书身份和 Jira PAT；可用 `submit-tokens` 或 `--jira-token-file` 提交 Jira PAT。NSDP token 不影响入会，仅用于版本计划查询。 |
 | `prompt dir missing files` | 运行 `init`，或给 `--prompt-dir` 指向包含三个 prompt 文件的目录。 |
 | `run directory already exists` | `--run-id` 重复；换一个 run-id 或删除对应 `runs/<id>`。 |
 | `healthz timeout` / advisor exited | 看结果里的 advisor log 或 `data/prompt-studio/logs/`；常见是端口/依赖/opencode 启动失败。 |

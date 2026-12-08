@@ -103,7 +103,7 @@
 
 ### S6 · 小C 显式使用 supervisor 模式
 
-1. 管理员配置并绑定名单身份；小C持有自己的飞书 OAuth、NSDP、Jira 凭据。
+1. 管理员配置并绑定名单身份；小C持有自己的飞书 OAuth 和 Jira 凭据，可选提交 NSDP token 以启用版本计划查询。
 2. 小C自然表达「以 supervisor 身份上线会议 123456789」；服务端先核验名单，再复用日历邀请／即时在会证明与凭据门，创建 `is_supervisor_session=true`。普通上线请求不自动尝试此权限。
 3. 同场正常 session、不同 owner 的 supervisor session 可并存；同 owner 同实例 supervisor 请求幂等。supervisor 不写正常 claims，正常订阅占位不阻止使用此模式。
 4. 仅小C自己接收本会话回答；无订阅审批。通知和回答展示会议来源与 Supervisor 标识，授权续接及重试保留模式／场次；多目标结束须选择具体 session。

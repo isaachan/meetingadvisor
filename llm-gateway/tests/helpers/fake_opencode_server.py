@@ -137,12 +137,13 @@ class Handler(BaseHTTPRequestHandler):
                 tool_part={'type':'tool','tool':'skill','callID':'call_synthetic_1',
                            'state':{'status':'completed'}}
                 return self.send([user,{'info':tool_info,'parts':[tool_part]},item])
-            if mode=='nsdp-unauthorized':
+            if mode in ('nsdp-unauthorized', 'nsdp-missing'):
                 tool_info=info.copy()
                 tool_info['id']='msg_tool'
+                code = 'credential_missing' if mode == 'nsdp-missing' else 'authorization_required'
                 tool_part={'type':'tool','tool':'meeting_nsdp_lookup_release',
                            'callID':'call_synthetic_1',
-                           'state':{'status':'error','error':'NSDP query failed: authorization_required'}}
+                           'state':{'status':'error','error':f'NSDP query failed: {code}'}}
                 return self.send([user,{'info':tool_info,'parts':[tool_part]},item])
             if mode=='jira-unauthorized':
                 tool_info=info.copy()

@@ -63,7 +63,10 @@ class MeetingCatalogs:
             LOG.info('meeting catalog ready: session=%s', session_id)
         except Exception as exc:  # noqa: BLE001 - background failures never block inference
             code = exc.code if isinstance(exc, QueryError) else 'unavailable'
-            LOG.warning('meeting catalog unavailable: session=%s code=%s', session_id, code)
+            if code == 'credential_missing':
+                LOG.debug('meeting catalog skipped: session=%s (no NSDP credential)', session_id)
+            else:
+                LOG.warning('meeting catalog unavailable: session=%s code=%s', session_id, code)
             with self.lock:
                 self.failed_until[session_id] = time.monotonic() + 30
         finally:

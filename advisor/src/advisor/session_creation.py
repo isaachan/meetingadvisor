@@ -115,7 +115,6 @@ class SessionCreator:
     def _gate_join_credentials(self, owner, meeting_no):
         missing = []
         for provider, getter in (('feishu', self.auth.get_token),
-                                 ('nsdp', self.auth.get_nsdp_token),
                                  ('jira', self.auth.get_jira_token)):
             try:
                 getter(owner)

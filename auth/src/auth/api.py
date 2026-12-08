@@ -43,7 +43,7 @@ _TOKEN_FORM_PAGE = ('<!doctype html><meta charset="utf-8"><title>提交 NSDP tok
                     'placeholder="NSDP token">'
                     '<button type="submit">提交</button></form>')
 _TOKEN_SAVED_PAGE = ('<!doctype html><meta charset="utf-8"><title>已保存</title>'
-                     '<p>NSDP token 已保存。请回到飞书，重新发送刚才的指令。</p>')
+                     '<p>NSDP token 已保存。后续版本计划查询将使用该凭据。</p>')
 _TOKEN_INVALID_PAGE = ('<!doctype html><meta charset="utf-8"><title>提交无效</title>'
                        '<p>token 格式无效或链接已失效，未保存任何凭据。请回到飞书重新发起。</p>')
 _JIRA_FORM_PAGE = _TOKEN_FORM_PAGE.replace('NSDP token', 'Jira PAT').replace('版本计划', 'Jira')

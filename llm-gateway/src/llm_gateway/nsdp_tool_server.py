@@ -71,7 +71,10 @@ def credential_provider(base_url, provider='nsdp'):
         except error.HTTPError as exc:
             code = exc.code
             exc.close()
-            raise QueryError('authorization_required' if code == 404 else 'unavailable') from None
+            if code == 404:
+                raise QueryError('credential_missing' if provider == 'nsdp'
+                                 else 'authorization_required') from None
+            raise QueryError('unavailable') from None
         except (error.URLError, OSError, ValueError):
             raise QueryError('unavailable') from None
 
@@ -136,7 +139,7 @@ def handle(message, *, owner, query, record=None, cache=None,
                     metrics['auth_ms'] = int((time.monotonic() - auth_started) * 1000)
                     emit(call_id, 'auth_done', ms=metrics['auth_ms'])
                 if not isinstance(token, str) or not token:
-                    raise QueryError('authorization_required')
+                    raise QueryError('credential_missing')
                 try:
                     text, hit, age_ms, wait_ms = cache.lookup(
                         owner, release, token,
@@ -157,7 +160,7 @@ def handle(message, *, owner, query, record=None, cache=None,
                 record('meeting_nsdp_lookup_release', 'ok', time.monotonic() - started,
                        **metrics)
         except QueryError as exc:
-            if cache is not None and exc.code == 'authorization_required':
+            if cache is not None and exc.code in ('credential_missing', 'authorization_required'):
                 try:
                     cache.invalidate(owner)
                 except (OSError, sqlite3.Error, LockError):

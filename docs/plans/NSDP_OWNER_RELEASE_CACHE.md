@@ -13,7 +13,7 @@
 - **共享范围**：以受信任的 `metadata.owner_open_id` 为顶层隔离桶；它是 advisor session 的 owner（可能是会议组织者或获准入会的小C），不一定是日历组织者。不把 `session_id` 放入缓存身份。同一 owner 的不同会议可命中，其他 owner 绝不命中。工具入参 `release` 只负责选择桶内的结果，不能指定 owner。
 - **结果索引**：桶内按经过现有 `_RELEASE` 校验、大小写规范化的 release **查询词**索引。`releases --release` 是大小写不敏感的子串过滤；`BL1.5` 与 `BL1.5.0` 是不同查询，不能共用一条结果。仅当前固定命令与默认租户下的结果可复用；若命令参数、租户或结果解释方式改变，升级缓存格式版本并清空旧条目。
 - **写入与过期**：只在 noam 成功且通过现有输出检查后写入完整工具结果；`expires_at = fetched_at + 3600s`，读取不续期。错误、超时、空结果和未完成调用不进入结果缓存。到期即视为 miss，由后续请求重新查询；定期清理过期条目并限制每个组织者的条目数和结果总字节数。
-- **凭据边界**：每次命中前仍按 owner 向 auth 取当前 NSDP 凭据；缺失时返回 `authorization_required`，不能用旧结果绕过授权。缓存只保存 owner 标识和凭据的 HMAC 指纹，不保存 token 明文；gateway 的 HMAC 密钥单独以私有权限持久保存，密钥丢失或轮换时清空结果缓存。发现凭据更换或删除时使该 owner 的旧结果失效；实时查询遇到 401 时同样清空并沿用现有授权通知。cache miss 时把已取得的凭据交给本次 noam 调用，避免再次向 auth 取同一凭据。若 token 在 NSDP 侧被撤销、auth 尚未得知且字符串未变，缓存无法立即察觉；最多使用到 60 分钟期限届满，这一新鲜度边界必须在上线验收中确认。
+- **凭据边界**：每次命中前仍按 owner 向 auth 取当前 NSDP 凭据；缺失时返回 `credential_missing`，不触发授权通知，也不能用旧结果绕过授权。缓存只保存 owner 标识和凭据的 HMAC 指纹，不保存 token 明文；gateway 的 HMAC 密钥单独以私有权限持久保存，密钥丢失或轮换时清空结果缓存。发现凭据更换或删除时使该 owner 的旧结果失效；实时查询遇到 401 时同样清空并沿用现有授权通知。cache miss 时把已取得的凭据交给本次 noam 调用，避免再次向 auth 取同一凭据。若 token 在 NSDP 侧被撤销、auth 尚未得知且字符串未变，缓存无法立即察觉；最多使用到 60 分钟期限届满，这一新鲜度边界必须在上线验收中确认。
 - **并发**：同一组织者、同一查询词的并发 miss 按 key 串行；等待者在首个查询成功后读取结果，不并发启动多个 noam。不同查询词或不同组织者互不阻塞。等待和锁的期限不得超过模型任务剩余 deadline；持锁期间不得占用 SQLite 写事务。首个查询失败后释放锁，不把失败写入 60 分钟缓存。
 
 ## 3. 放置与调用链
@@ -44,4 +44,3 @@ gateway 的 `nsdp_cache.py` 在会议目录数据库中建立独立的 owner 凭
 `timings.tool_calls[]` 对 NSDP 工具补充 `cache_hit`、`cache_age_ms`、`cache_wait_ms`、`auth_ms`、`noam_ms`；`timings.diagnostics.nsdp_stages[]` 记录 `mcp_received`、`auth_start`/`auth_done`、缓存命中或未命中、`noam_start`/`noam_done`、`mcp_response_ready` 等无正文事件及时间戳。子进程在 noam 启动前写出阶段事件；若调用超时，可以用最后一个事件判断卡在哪一段。`mcp_response_ready` 表示工具已准备好响应，并不等于 OpenCode 已收到或处理完响应。
 
 本地 gateway 全套单测运行 83 项，其中 5 项需要真实 OpenCode 模型的用例按默认配置跳过，其余通过。另以 `LIVE_OPENCODE_TEST=1` 运行 `test_nsdp_integration.py`：7 项全部通过（含上述 5 项真实模型用例，耗时 109 秒）；auth 和 noam 使用本地桩。测试覆盖跨实例复用、owner/查询词隔离、TTL、凭据变更与删除、401、失败不缓存、同键成功查询并发去重、重启恢复、等待超时、清理与首查并发、HMAC 密钥丢失，以及工具阶段数据进入 timings。生产环境尚未部署或取新 timings 验证；上线后应分别比较首次 miss 和重复 hit 的端到端时长，并用 `diagnostics.opencode_trace` 与 `diagnostics.nsdp_stages` 追查此前约 220 秒的首次工具卡顿。
-

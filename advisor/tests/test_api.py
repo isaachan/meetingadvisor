@@ -388,13 +388,12 @@ class CreateSessionTests(ApiBase):
             def check(owner):
                 raise AuthorizationRequired(f'https://auth.internal/{provider}/submit?state=x', provider)
             return check
-        self.auth.get_nsdp_token = missing('nsdp')
         self.auth.get_jira_token = missing('jira')
         status, body = self.post_error('/sessions', {'owner_open_id': 'ou_A',
                                                      'meeting_ref': {'no': '123456789'}}, key='all-missing')
         self.assertEqual(status, 409)
         missing_items = body['error']['missing_credentials']
-        self.assertEqual([item['provider'] for item in missing_items], ['feishu', 'nsdp', 'jira'])
+        self.assertEqual([item['provider'] for item in missing_items], ['feishu', 'jira'])
         self.assertEqual(self.spy.started, [])
         self.assertEqual(self.store.list_sessions('ou_A'), [])
 
@@ -1023,11 +1022,16 @@ class ExplicitSupervisorModeTests(ApiBase):
 
     def test_same_owner_same_occurrence_two_modes_and_mode_scoped_reuse(self):
         self.grant()
+        def unexpected_nsdp_lookup(owner):
+            self.fail('join must not contact NSDP credentials')
+        self.auth.get_nsdp_token = unexpected_nsdp_lookup
         _, normal = self.join()
+        _, normal_repeat = self.join(key='normal-retry')
         special = self.special()
         repeated = self.special('special-retry')
         self.assertIs(special['is_supervisor_session'], True)
         self.assertNotEqual(normal['session_id'], special['session_id'])
+        self.assertEqual(normal['session_id'], normal_repeat['session_id'])
         self.assertEqual(special['session_id'], repeated['session_id'])
         self.assertEqual(len(self.spy.started), 2)
 

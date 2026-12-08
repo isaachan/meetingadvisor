@@ -1,4 +1,4 @@
-"""Join requires all organizer credentials and reports all missing links."""
+"""Join requires Feishu and Jira but not NSDP."""
 import unittest
 
 from test_bed import TestBed, http_get_json
@@ -12,22 +12,17 @@ class JoinCredentialTests(unittest.TestCase):
     def join(self):
         return self.bed.bus.join_says(self.bed.service, 'ou_A', '入会 123456789')[1]
 
-    def test_missing_links_then_submit_and_join(self):
+    def test_missing_links_then_join_without_nsdp(self):
         reply = self.join()
-        for expected in ('授权飞书', '提交NSDP凭据', '提交 Jira 凭据',
-                         '/nsdp/submit', '/jira/submit'):
+        for expected in ('授权飞书', '提交 Jira 凭据', '/jira/submit'):
             self.assertIn(expected, reply)
+        self.assertNotIn('/nsdp/submit', reply)
         self.assertEqual(http_get_json(
             f'http://127.0.0.1:{self.bed.ports["api"]}/sessions?owner_open_id=ou_A')['sessions'], [])
 
         self.bed.authorize('ou_A')
         reply = self.join()
         self.assertNotIn('授权飞书', reply)
-        self.assertIn('/nsdp/submit', reply)
-        self.assertIn('/jira/submit', reply)
-
-        self.bed.token_submit('ou_A', 'nsdp', 'stub-nsdp-token')
-        reply = self.join()
         self.assertNotIn('/nsdp/submit', reply)
         self.assertIn('/jira/submit', reply)
 
