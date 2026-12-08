@@ -35,6 +35,7 @@
 |---|---|---|---|
 | auth OAuth 回调（HTTPS） | `https://<域名>/oauth/callback`（反代 → `127.0.0.1:8381`） | 浏览器可达（部署网络内，**含手机**点开 IM 里的授权链接；域名可仅内网/VPN 解析） | 首次授权/重新授权；redirect URI 必须与飞书应用后台注册值**精确匹配** |
 | auth token 提交（HTTPS） | `https://<域名>/nsdp/submit`、`/jira/submit`（反代 → `127.0.0.1:8381`） | 浏览器可达 | 一次性链接；仅公开这两个表单路径，不公开内部凭据 API |
+| auth 凭据管理（HTTPS，T42） | `https://<域名>/credentials/manage`（反代 → `127.0.0.1:8381`） | 浏览器可达 | Bot「凭据管理」入口签发的 10 分钟短时页面，可分别更新 NSDP token 与 Jira PAT；token 不回显 |
 | auth API（HTTP） | `127.0.0.1:8381` | 仅 localhost | advisor 获取有效用户凭据（`get_valid_token(open_id)` 类接口）与授权 URL；bot 不直连 auth |
 | advisor ingest（WS） | `0.0.0.0:8400` | 受信网络 | recorder 音频/事件上行唯一入口；**流令牌**鉴权（非用户凭据）；每条音频源一条连接；v1 受信网络**明文 ws**（最简基线，公网/拆机前补 TLS） |
 | advisor API（HTTP） | `127.0.0.1:8380` | 仅 localhost | bot 调用（指令触发会话操作、订阅读写、待发 IM 拉取/回写）+ 运维 CLI |
@@ -128,7 +129,7 @@ scripts/prod-down.sh --drain --timeout 600
 
 | 入口/服务 | 监听与访问 |
 |---|---|
-| nginx | `80`；根路径交给运维台，另有 `/oauth/callback`、`/oauth/admin/callback`、`/nsdp/submit`、`/jira/submit`、`/gui/`、`/logs/` 和仅官网 IP 可访问的 `/public-stats` 路由 |
+| nginx | `80`；根路径交给运维台，另有 `/oauth/callback`、`/oauth/admin/callback`、`/nsdp/submit`、`/jira/submit`、`/credentials/manage`、`/gui/`、`/logs/` 和仅官网 IP 可访问的 `/public-stats` 路由 |
 | advisor ingest | `0.0.0.0:8400`；默认下发 `ws://meetingadvisor-admin.nioint.com:8400/ingest` |
 | admin-site | `127.0.0.1:8390`（nginx 反代）；浏览器 `http://meetingadvisor-admin.nioint.com/`，飞书 OAuth 登录 + `ADMIN_USERS` 白名单 |
 | auth、advisor API、STT、STT health、gateway | 分别为 localhost 的 `8381`、`8380`、`8392`、`8393`、`8377` |

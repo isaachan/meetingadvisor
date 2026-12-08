@@ -1,5 +1,7 @@
 # Auth 服务契约（OAuth 凭据托管）
 
+> **v1.12（2026-12-08，T42 凭据管理页面）**：新增 `POST /credentials/manage/start` 与 HTTPS 面 `GET/POST /credentials/manage`，把 NSDP token 与 Jira PAT 的更新合并到一张短时页面。manage state 复用 §2.1 state 表但**不核销**（TTL 10 分钟内可分别提交两项、可重复覆盖），token 仍不落 IM、不回显。被动补交的一次性 `/nsdp/submit`、`/jira/submit` 保持不变。详见 §10。
+>
 > **v1.11（2026-12-08）**：NSDP token 改为可选，入会只检查飞书 OAuth 和 Jira PAT。NSDP 读取接口及 404 `not_authorized` 响应不变；gateway 将未提交与上游查询 401 区分，仅后者触发 NSDP 重新授权通知。本条取代 v1.4／v1.5 中与此不同的描述。
 >
 > **v1.10（2026-11-29，知识库节点 scope）**：请求集合新增 `wiki:node:read`（飞书「查看知识空间节点信息」权限，用于 advisor 解析会议描述中的 `/wiki/` 链接并进一步读取其 docx 正文）；`wiki:wiki:readonly` 仍不请求（应用未申请）。BASE 校验下限不变，存量凭据不受影响。
@@ -180,3 +182,13 @@ API v1（v1.1 见 §8；v1.2 变更：§2.1 discovery 变体、§2.3 `/authorize
 `POST /token-submissions/start` 支持 `provider: "jira"`，返回绑定组织者的一次性 `/jira/submit?state=…` HTTPS 表单链接（10 分钟有效）。GET 验证但不核销 state；POST 核销 state 并保存表单 `token`，校验同 NSDP（8..512 个可打印非空白 ASCII 字符），不验活、不回显。Jira 与 NSDP 的 state intent、凭据记录分别隔离；凭据保存在 `credentials/jira/<open_id>.json`，权限及原子写纪律同 §8。
 
 内部接口 `GET /credentials/{open_id}/token?provider=jira` 返回 `{token,updated_at}` 或 404；`POST /credentials/{open_id}/invalidate` 接受 `{"provider":"jira"}`。工具查询缺失或 Jira 返回 401 时通知组织者重新提交，重新提交覆盖旧 PAT；403 视为访问受限，不清理凭据。按需授权，不阻塞会议。生产部署须通过 TLS 反代暴露 `/jira/submit`，不得暴露内部凭据 API。
+
+## 10. 凭据管理页面（v1.12，T42）
+
+主动更新入口：用户在 Bot 常驻导航「凭据管理」或自然语言触发，advisor 经 auth 签发短时链接，打开一张同时管理 NSDP token 与 Jira PAT 的页面。
+
+- `POST /credentials/manage/start` `{"open_id": "ou_A"}` → 200 `{"manage_url": "https://<域名>/credentials/manage?state=…", "state": "rnd-…", "expires_at": …}`。state 复用 §2.1 state 表（随机、TTL 10 min、绑定 open_id，intent=`credentials:manage`）。
+- `GET /credentials/manage?state=…&saved=`：校验 state（存在、未过期、intent 匹配；**不核销**）→ 合并表单页。页面含两项：NSDP token 与 Jira PAT，各自带 token 申请链接（NSDP `https://nsdp.nioint.com/nsdp/access-tokens/`、Jira PAT 页面）与 `type=password`、`autocomplete=off` 输入框。
+- `POST /credentials/manage?state=…`（`application/x-www-form-urlencoded`，字段 `provider`=`nsdp|jira`、`token`）：**不核销 state** → 格式校验同 §8/§9（8..512 可打印非空白 ASCII、不验活）→ 按 open_id 覆盖对应凭据 → 303 重定向回 `GET ...?state=…&saved=<provider>`（PRG，避免刷新重复提交）。
+- 无效/过期 state 或错误的 provider/token → 失败页或带错误提示的页面；token 永不回显、不写日志。manage state 在 TTL 内是短时 bearer 能力，只发送给发起人私聊，仅能覆盖其自身凭据，不读取已有 token。
+- 与 §8/§9 的一次性提交通道并存：后者仍用于缺凭据/401 时的被动补交。生产部署须通过 TLS 反代暴露 `/credentials/manage`，不得暴露内部凭据 API。

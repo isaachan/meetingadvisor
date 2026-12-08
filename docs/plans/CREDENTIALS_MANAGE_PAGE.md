@@ -1,6 +1,6 @@
 # 凭据管理入口与页面（NSDP token / Jira PAT）
 
-状态：实施中（2026-12-08 立项）
+状态：已完成（2026-12-08 立项并实施）
 关联：TODO T42、CONTRACT_AUTH、DEPLOYMENT
 
 ## 1. 背景与目标

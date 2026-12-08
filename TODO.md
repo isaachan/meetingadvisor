@@ -1,6 +1,6 @@
 # 待办
 
-- [ ] **T42 · 凭据管理入口与合并页面**（2026-12-08 立项，方案见 [CREDENTIALS_MANAGE_PAGE.md](docs/plans/CREDENTIALS_MANAGE_PAGE.md)）：为 NSDP token 与 Jira PAT 增加用户主动更新入口——Bot 常驻导航「凭据管理」+ 自然语言；点开一张合并页面（auth 提供，Skyview 风格），同时展示两项输入与各自 token 申请链接（NSDP `https://nsdp.nioint.com/nsdp/access-tokens/`、Jira PAT 页面）。不做状态展示、临期提醒、运维台入口；保留现有被动补交一次性链接。实施：auth（manage 签发/页面/提交）→ advisor（透传端点）→ bot（导航/intent/卡片）→ integration 与部署/契约文档。
+- [x] **T42 · 凭据管理入口与合并页面**（2026-12-08 完成，方案见 [CREDENTIALS_MANAGE_PAGE.md](docs/plans/CREDENTIALS_MANAGE_PAGE.md)）：为 NSDP token 与 Jira PAT 增加用户主动更新入口——Bot 常驻导航「凭据管理」+ 自然语言；点开一张合并页面（auth 提供，Skyview 风格 OKLCH/hairline 卡片），同时展示两项输入与各自 token 申请链接（NSDP `https://nsdp.nioint.com/nsdp/access-tokens/`、Jira PAT 页面）。auth 新增 `POST /credentials/manage/start` 与 `GET/POST /credentials/manage`（manage state 短时、TTL 内可分别提交两项、可重复覆盖、token 不回显）；advisor 新增 `POST /credentials/manage-url` 透传；bot 新增导航按钮、`credentials` intent 与卡片。不做状态展示、临期提醒、运维台入口；保留现有被动补交一次性链接。prod-up nginx 暴露 `/credentials/manage`。测试：auth 65、advisor 378、bot 92、integrations 48（skip 2）、scripts 通过，ruff/pyright 通过。
 
 - [x] **T41 · NSDP token 改为可选**（2026-12-08）：普通／监督员新建或复用会话只检查飞书和 Jira；Gateway 将未提交的 NSDP 凭据作为正常降级，跳过查询、不发送授权提醒，已有凭据查询遇到 401 时保留原提醒。同步提交成功页、契约及回归测试。全量 981 项（含集成 46，7 项按环境跳过）无失败，相关模块 Ruff／Pyright 通过。
 

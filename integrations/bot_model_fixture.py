@@ -23,6 +23,8 @@ class ScenarioModel:
             return Intent("meetings")
         if text == "我的订阅":
             return Intent("subscriptions")
+        if text in ("凭据管理", "更新凭据"):
+            return Intent("credentials")
         names = {
             "结束会议": "end",
             "同意": "approve",
