@@ -150,7 +150,7 @@
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
-const state = { run: null, prompts: {}, poll: null };
+const state = { run: null, prompts: {}, poll: null, transientError: false };
 const THEME_KEY = 'prompt-studio-theme';
 const themeMedia = window.matchMedia
   ? window.matchMedia('(prefers-color-scheme: light)') : null;
@@ -190,10 +190,26 @@ function el(tag, attrs, ...children) {
   return node;
 }
 
-function showError(error) {
+function setBanner(error) {
   const banner = $('banner');
   banner.textContent = error ? String(error.message || error) : '';
   banner.style.display = error ? 'block' : 'none';
+}
+
+function showError(error) {
+  state.transientError = false;
+  setBanner(error);
+}
+
+function showTransientError(error) {
+  state.transientError = true;
+  setBanner(error);
+}
+
+function clearTransientError() {
+  if (!state.transientError) return;
+  state.transientError = false;
+  setBanner(null);
 }
 
 function apiUrl(path) {
@@ -336,7 +352,7 @@ function jobSummary(job) {
 
 function renderRun(run) {
   if (!run) return;
-  if (run.error) showError(run.error);
+  if (run.error) showTransientError(run.error);
   const { active } = transportState(run);
   setBusy(active);
   $('transcript').readOnly = active;
@@ -464,9 +480,10 @@ function applyRun(run) {
 async function poll() {
   try {
     const run = await api('/api/run');
+    clearTransientError();
     if (run) applyRun(run);
   } catch (error) {
-    showError(error);
+    showTransientError(error);
   }
 }
 

@@ -46,6 +46,31 @@ process.stdout.write(JSON.stringify(groupByGeneration(JSON.parse(process.env.RES
 """
 
 
+BANNER_SCRIPT = r"""
+const fs = require('fs');
+const html = fs.readFileSync(process.env.HTML_PATH, 'utf8');
+const start = html.indexOf('function setBanner(error) {');
+const end = html.indexOf('function apiUrl(path) {');
+if (start < 0 || end < 0) throw new Error('banner block not found');
+const banner = {textContent: '', style: {display: 'none'}};
+globalThis.document = {getElementById: () => banner};
+globalThis.$ = (id) => document.getElementById(id);
+globalThis.state = {transientError: false};
+eval(html.slice(start, end) + ';' +
+     'globalThis.showError = showError;' +
+     'globalThis.showTransientError = showTransientError;' +
+     'globalThis.clearTransientError = clearTransientError;');
+const snap = () => ({text: banner.textContent,
+                     shown: banner.style.display === 'block'});
+const steps = [];
+showTransientError(new Error('HTTP 502')); steps.push(snap());
+clearTransientError(); steps.push(snap());
+showError(new Error('save failed')); steps.push(snap());
+clearTransientError(); steps.push(snap());
+process.stdout.write(JSON.stringify(steps));
+"""
+
+
 def run_node(script: str, **env_vars) -> str:
     env = dict(os.environ, HTML_PATH=str(INDEX), **env_vars)
     result = subprocess.run([NODE, '-e', script], capture_output=True,
@@ -158,6 +183,26 @@ class TransportMarkupTests(unittest.TestCase):
         for action in ('pause', 'stop', 'resume'):
             self.assertIn(f"controlRun('{action}')", self.html)
         self.assertIn("'/api/run/start'", self.html)
+
+
+@unittest.skipUnless(shutil.which('node'), 'node is required for front-end test')
+class ErrorBannerTests(unittest.TestCase):
+    """Transient errors (poll/run) clear automatically; action errors persist."""
+
+    def test_transient_error_clears_but_action_error_persists(self):
+        steps = json.loads(run_node(BANNER_SCRIPT))
+        self.assertEqual(steps, [
+            {'text': 'HTTP 502', 'shown': True},
+            {'text': '', 'shown': False},
+            {'text': 'save failed', 'shown': True},
+            {'text': 'save failed', 'shown': True},
+        ])
+
+    def test_poll_clears_stale_error_on_success(self):
+        html = INDEX.read_text(encoding='utf-8')
+        self.assertIn('clearTransientError();\n    if (run) applyRun(run);', html)
+        self.assertIn('showTransientError(error);', html)
+        self.assertIn('if (run.error) showTransientError(run.error);', html)
 
 
 @unittest.skipUnless(shutil.which('node'), 'node is required for front-end test')
