@@ -1,5 +1,7 @@
 # 待办
 
+- [x] **T49 · LLM-Gateway prompt 补充车型代号与软件版本**（2026-12-10 完成）：`llm-gateway/src/llm_gateway/prompts/agent_prompt.txt` 车型代号示例补充 Pisces、Hercules、Leo、Draco、Qinling、Nanling、Kunlun、Dom、Blanc、Castor、Phoenix、Cetus、Mallory 及分款写法（Draco G1.1/G1.2、Cetus G1.1/G1.3），软件版本号补充 BL0350、Cedar210、Cedar+300、Coconut200。仅 prompt 文案。
+
 - [x] **T46 · STT 短音频容错（2026-12-10 本地完成）**：FireRed 跳过不足 100 ms 的识别片段，合法 PCM 分帧不受限；`gap` 清理识别状态并保留源时间轴，正常处理 `stop`。同步 [STT 契约](docs/contracts/CONTRACT_STT_STREAM.md)，保持线协议兼容。STT 52 项、集成 48 项（跳过 2）无失败，本地 FireRedASR2 int8 + Silero WebSocket 回放通过；生产模型和运行库一致性待核对。
 
 - [x] **T44 · Prompt Studio 错误状态栏自动恢复（2026-12-09 完成）**：`/api/run` 轮询失败时状态栏显示如「HTTP 502」，但后续轮询成功后不会清除，需刷新页面或操作才消失。前端区分瞬态错误（轮询失败、`run.error`）与用户操作错误：成功轮询先清除瞬态错误再应用运行快照，用户操作错误保留到下一次操作。改 `prompt-studio/src/prompt_studio/static/index.html`（`setBanner`/`showError`/`showTransientError`/`clearTransientError` 与 `poll`、`renderRun`），补 `tests/test_frontend.py` 瞬态清除与持久错误用例。测试：prompt-studio 129 通过，ruff 通过、改动文件 pyright 无报错。
