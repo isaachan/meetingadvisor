@@ -48,13 +48,13 @@ class StateMatrixTests(unittest.TestCase):
         bed.authorize('ou_A')
         bed.authorize('ou_C')
         self.track('ou_A', '244000111')
-        _ack, first = bus.join_says(bed.service, 'ou_A', '入会 244000111')
-        self.assertIn('已入会', first)
-        _ack, second = bus.join_says(bed.service, 'ou_C', '入会 244000111')
+        _ack, first = bus.join_says(bed.service, 'ou_A', '上线 244000111')
+        self.assertIn('已上线', first)
+        _ack, second = bus.join_says(bed.service, 'ou_C', '上线 244000111')
         self.assertIn('已由其他人开启', second)
         # same owner re-join stays idempotent
-        _ack, again = bus.join_says(bed.service, 'ou_A', '入会 244000111')
-        self.assertIn('已入会', again)
+        _ack, again = bus.join_says(bed.service, 'ou_A', '上线 244000111')
+        self.assertIn('已上线', again)
         owners = [s['owner_open_id'] for s in self.bed.admin_sessions()
                   if s['meeting_no'] == '244000111']
         self.assertEqual(owners, ['ou_A'])
@@ -63,32 +63,32 @@ class StateMatrixTests(unittest.TestCase):
         bed, bus = self.bed, self.bed.bus
         bed.authorize('ou_D')
         self.track('ou_D', '244000222')
-        _ack, reply = bus.join_says(bed.service, 'ou_D', '入会 244000222')
-        self.assertIn('已入会', reply)
-        _ack, conflict = bus.join_says(bed.service, 'ou_D', '入会 244000333')
+        _ack, reply = bus.join_says(bed.service, 'ou_D', '上线 244000222')
+        self.assertIn('已上线', reply)
+        _ack, conflict = bus.join_says(bed.service, 'ou_D', '上线 244000333')
         self.assertIn('已有一场会参谋会议或订阅', conflict)
         # 结束后可再建（不同实例）——占位只到 ended 为止
         bus.user_says(bed.service, 'ou_D', '结束会议 244000222')
         self.assertTrue(wait_until(lambda: all(
             s['phase'] == 'ended' for s in self.bed.admin_sessions()
             if s['meeting_no'] == '244000222')), 'session never drained to ended')
-        _ack, again = bus.join_says(bed.service, 'ou_D', '入会 244000333')
-        self.assertIn('已入会', again)
+        _ack, again = bus.join_says(bed.service, 'ou_D', '上线 244000333')
+        self.assertIn('已上线', again)
 
     def test_reopen_after_manual_end_creates_new_session(self):
         bed, bus = self.bed, self.bed.bus
         bed.authorize('ou_E')
         self.track('ou_E', '244000555')
-        _ack, first = bus.join_says(bed.service, 'ou_E', '入会 244000555')
-        self.assertIn('已入会', first)
+        _ack, first = bus.join_says(bed.service, 'ou_E', '上线 244000555')
+        self.assertIn('已上线', first)
         first_sid, first_token, _first_event = bed.recorder_args('ou_E', '244000555')
         bus.user_says(bed.service, 'ou_E', '结束会议 244000555')
         self.assertTrue(wait_until(lambda: any(
             s['session_id'] == first_sid and s['phase'] == 'ended'
             for s in self.bed.admin_sessions()), timeout=20), 'first session never ended')
 
-        _ack, second = bus.join_says(bed.service, 'ou_E', '入会 244000555')
-        self.assertIn('已入会', second)
+        _ack, second = bus.join_says(bed.service, 'ou_E', '上线 244000555')
+        self.assertIn('已上线', second)
         second_sid, second_token, second_event = bed.recorder_args('ou_E', '244000555')
         self.assertNotEqual(second_sid, first_sid)
 
@@ -111,7 +111,7 @@ class StateMatrixTests(unittest.TestCase):
         bed, bus = self.bed, self.bed.bus
         bed.authorize('ou_H')
         self.track('ou_H', '244000444')
-        _ack, reply = bus.join_says(bed.service, 'ou_H', '入会 244000444')
+        _ack, reply = bus.join_says(bed.service, 'ou_H', '上线 244000444')
         session_id, token, event = bed.recorder_args('ou_H', '244000444')
         # kill the bot poller FIRST so generated replies stay pending
         bed.service.stop_polling()

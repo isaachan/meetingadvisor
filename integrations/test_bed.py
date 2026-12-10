@@ -186,7 +186,7 @@ class FakeImBus:
                     m for actor, m in self.dms[before_dms:]
                     if actor == open_id
                     and message_title(m) in (
-                        '入会成功','操作结果','操作未完成',
+                        '上线成功','操作结果','操作未完成',
                         '开始使用会参谋','需要完成授权'
                     )
                 ]
@@ -204,7 +204,7 @@ class FakeImBus:
         return ''
 
     def join_says(self, service, open_id, text, *, timeout=20):
-        """Send a 入会 command; the outcome (success command / error link)
+        """Send a 上线 command; the outcome (success command / error link)
         arrives as a DM. Joining has no interim ack, so ack is empty."""
         result = self.user_says(service,open_id,text)
         return '', result

@@ -10,7 +10,7 @@ class JoinCredentialTests(unittest.TestCase):
         self.addCleanup(self.bed.stop)
 
     def join(self):
-        return self.bed.bus.join_says(self.bed.service, 'ou_A', '入会 123456789')[1]
+        return self.bed.bus.join_says(self.bed.service, 'ou_A', '上线 123456789')[1]
 
     def test_missing_links_then_join_without_nsdp(self):
         reply = self.join()
@@ -28,7 +28,7 @@ class JoinCredentialTests(unittest.TestCase):
 
         self.bed.token_submit('ou_A', 'jira', 'stub-jira-token')
         reply = self.join()
-        self.assertIn('已入会', reply)
+        self.assertIn('已上线', reply)
         self.assertIn('请确保会参谋客户端已开启', reply)
         self.assertFalse(self.bed.advisor_db_read(
             "SELECT 1 FROM session_materials WHERE body LIKE '%\"kind\":\"nsdp\"%'"))

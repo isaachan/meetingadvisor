@@ -25,8 +25,8 @@ class ReliabilityTests(unittest.TestCase):
     def open_session(self, meeting_no='123456789', owner='ou_A'):
         bed, bus = self.bed, self.bed.bus
         bed.authorize(owner)
-        _, reply = bus.join_says(bed.service, owner, f'入会 {meeting_no}')
-        self.assertIn('已入会', reply)
+        _, reply = bus.join_says(bed.service, owner, f'上线 {meeting_no}')
+        self.assertIn('已上线', reply)
         return bed.recorder_args(owner, meeting_no)
 
     def test_recorder_disconnect_reconnect_retransmit(self):

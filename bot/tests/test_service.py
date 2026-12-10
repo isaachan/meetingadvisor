@@ -391,7 +391,7 @@ class BotServiceTests(unittest.TestCase):
         self.bot.poll_once()
         self.assertEqual(len(self.transport.updates), 1)
         item = self.transport.updates[0][1].view["items"][0]
-        self.assertIn("入会成功", item["text"])
+        self.assertIn("上线成功", item["text"])
         self.assertEqual([a["label"] for a in item["actions"]], ["离开"])
         self.assertEqual(item["actions"][0]["arguments"], {"session_id": "s-new"})
 
@@ -487,7 +487,7 @@ class BotServiceTests(unittest.TestCase):
 
     def test_no_legacy_parser_when_model_unavailable(self):
         self.model.intent = ModelUnavailable()
-        message = self.say("入会 123456789")
+        message = self.say("上线 123456789")
         self.assertFalse(self.advisor.calls)
         self.assertIsNone(message.view)
         self.assertIn("对话服务暂时不可用", str(message))
@@ -750,7 +750,7 @@ class BotServiceTests(unittest.TestCase):
         messages = [message for _, message in self.transport.dms]
         self.assertTrue(all(message.view is None for message in messages))
         sent = [str(message) for message in messages]
-        self.assertTrue(any(text.startswith("入会成功") for text in sent), sent)
+        self.assertTrue(any(text.startswith("上线成功") for text in sent), sent)
         self.assertTrue(any(text.startswith("订阅结果") for text in sent), sent)
         self.assertTrue(any(text.startswith("会参谋已停止") for text in sent), sent)
 
@@ -806,7 +806,7 @@ class BotServiceTests(unittest.TestCase):
 
     def test_join_does_not_send_a_transient_ack(self):
         self.model.intent = Intent("join", meeting_ref="123456789")
-        self.bot.handle_message("ou_A", "入会 123456789", "join-message")
+        self.bot.handle_message("ou_A", "上线 123456789", "join-message")
         self.assertTrue(self.bot.process_once())
         self.assertEqual(self.transport.replies, [])
         self.assertEqual(self.advisor.calls[-1][2], "join")

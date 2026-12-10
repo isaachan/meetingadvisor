@@ -61,11 +61,11 @@ class DiagnosticOpener:
 
 SUPERVISOR_CONTEXT = [
     {"role": "user", "content": "以 supervisor 身份上线 111111111"},
-    {"role": "assistant", "content": "已以 Supervisor 模式入会。"},
+    {"role": "assistant", "content": "已以 Supervisor 模式上线。"},
 ]
 NORMAL_CONTEXT = [
     {"role": "user", "content": "上线 111111111"},
-    {"role": "assistant", "content": "已入会。"},
+    {"role": "assistant", "content": "已上线。"},
 ]
 SUPERVISOR_SNAPSHOT = {"items": [
     {"id": "occ-123456789", "label": "周会", "allowed": ["supervisor_join"],

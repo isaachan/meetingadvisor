@@ -105,7 +105,7 @@ class BotDialogueIntegrationTests(unittest.TestCase):
         button = card.view["items"][0]["actions"][0]
         bed.service.handle_card("ou_A", button["value"], "click-one")
         bed.service.handle_card("ou_A", button["value"], "click-two")
-        self.wait_card("入会成功")
+        self.wait_card("上线成功")
         self.assertEqual(len(self.requests), 1, "buttons must not invoke the model")
         self.assertEqual(len(bed.advisor_db_read("SELECT session_id FROM sessions")), 1)
         self.assertEqual(
@@ -135,7 +135,7 @@ class BotDialogueIntegrationTests(unittest.TestCase):
         bed.authorize("ou_A")
         resume = next(a for a in card.view["actions"] if a["label"] == "检查并继续")
         bed.service.handle_card("ou_A", resume["value"], "resume-one")
-        self.wait_card("入会成功")
+        self.wait_card("上线成功")
         self.assertEqual(len(self.requests), 1)
         self.assertEqual(len(bed.advisor_db_read("SELECT session_id FROM sessions")), 1)
 
@@ -149,7 +149,7 @@ class BotDialogueIntegrationTests(unittest.TestCase):
             "queued-while-down", "ou_A", "join", {"meeting_no": "123456789"}
         )
         self.restart_bot()
-        self.wait_card("入会成功")
+        self.wait_card("上线成功")
         self.assertEqual(len(self.requests), 0)
         self.assertEqual(
             bed.advisor_db_read(
@@ -177,7 +177,7 @@ class BotDialogueIntegrationTests(unittest.TestCase):
         bed.service.handle_card(
             "ou_A", card.view["items"][0]["actions"][0]["value"], "join-click"
         )
-        self.wait_card("入会成功")
+        self.wait_card("上线成功")
 
         self.route = {"action": "meetings", "reply": "查看近期会议。"}
         card = bed.bus.user_says(bed.service, "ou_A", "会议列表")
@@ -189,10 +189,10 @@ class BotDialogueIntegrationTests(unittest.TestCase):
         self.wait_card("操作结果")
         phase = bed.advisor_db_read("SELECT phase FROM sessions")[0][0]
         self.assertIn(phase, ("draining", "ended"))
-        # 来源卡片随结果原地更新：入会后补「停止会参谋」，停止后恢复「入会」。
+        # 来源卡片随结果原地更新：上线后补「停止会参谋」，停止后恢复「上线」。
         self.assertTrue(wait_until(lambda: len(bed.bus.updates) >= 2), bed.bus.updates)
         joined = bed.bus.updates[0][1].view["items"][0]
-        self.assertIn("入会成功", joined["text"])
+        self.assertIn("上线成功", joined["text"])
         self.assertEqual([a["label"] for a in joined["actions"]], ["离开"])
         stopped = bed.bus.updates[-1][1].view["items"][0]
         self.assertIn("操作结果", stopped["text"])
@@ -222,7 +222,7 @@ class BotDialogueIntegrationTests(unittest.TestCase):
         after = len(bed.bus.dms)
         bed.service.handle_card('ou_A', resume['value'], 'special-resume-one')
         bed.service.handle_card('ou_A', resume['value'], 'special-resume-two')
-        created_notice = self.wait_card('入会成功', after=after)
+        created_notice = self.wait_card('上线成功', after=after)
         self.assertIn('Supervisor', str(created_notice))
         self.assertEqual(len(self.requests), requests_before_resume)
         client = bed.service.advisor
@@ -233,7 +233,7 @@ class BotDialogueIntegrationTests(unittest.TestCase):
 
         self.route = {'action': 'join', 'reply': '', 'meeting_ref': '123456789'}
         normal_notice = bed.bus.user_says(bed.service, 'ou_A', '正常上线会议 123456789')
-        self.assertIn('已入会', str(normal_notice))
+        self.assertIn('已上线', str(normal_notice))
         normal = client.list_sessions('ou_A')['sessions'][0]
         self.assertFalse(normal['is_supervisor_session'])
         self.assertNotEqual(normal['session_id'], special['session_id'])

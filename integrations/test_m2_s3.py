@@ -26,8 +26,8 @@ class S3SubscriptionTests(unittest.TestCase):
         """Returns (session_id, token, event) after streaming frames."""
         bed, bus = self.bed, self.bed.bus
         bed.authorize(owner)
-        _, reply = bus.join_says(bed.service, owner, f'入会 {meeting_no}')
-        self.assertIn('已入会', reply)
+        _, reply = bus.join_says(bed.service, owner, f'上线 {meeting_no}')
+        self.assertIn('已上线', reply)
         session_id, token, event = bed.recorder_args(owner, meeting_no)
         if frames:
             ws = bed.ingest_connect(session_id, token)

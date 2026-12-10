@@ -26,8 +26,8 @@ class S2DecisionTests(unittest.TestCase):
     def start_session_and_stream(self, frames=12):
         bed, bus = self.bed, self.bed.bus
         bed.authorize('ou_A')
-        _, reply = bus.join_says(bed.service, 'ou_A', '入会 123456789')
-        self.assertIn('已入会', reply)
+        _, reply = bus.join_says(bed.service, 'ou_A', '上线 123456789')
+        self.assertIn('已上线', reply)
         session_id, token, event = bed.recorder_args('ou_A', '123456789')
         ws = bed.ingest_connect(session_id, token)
         bed.ingest_start(ws, session_id, token, event=event)
@@ -87,11 +87,11 @@ class S2DecisionTests(unittest.TestCase):
     def test_status_command_lists_the_session(self):
         bed, bus = self.bed, self.bed.bus
         bed.authorize('ou_A')
-        _, reply = bus.join_says(bed.service, 'ou_A', '入会 555000111')
-        self.assertIn('已入会', reply)
+        _, reply = bus.join_says(bed.service, 'ou_A', '上线 555000111')
+        self.assertIn('已上线', reply)
         reply = bus.user_says(bed.service, 'ou_A', '状态')
         self.assertIn('会议 555000111', reply)
-        self.assertIn('等待客户端开始采集', reply)
+        self.assertIn('等待客户端连接', reply)
         bus.user_says(bed.service, 'ou_A', '结束会议')
 
 

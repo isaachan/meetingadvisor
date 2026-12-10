@@ -21,8 +21,8 @@ class RichTextReplyTests(unittest.TestCase):
     def test_reply_reaches_bot_tagged_as_markdown(self):
         bed, bus = self.bed, self.bed.bus
         bed.authorize('ou_A')
-        _, reply = bus.join_says(bed.service, 'ou_A', '入会 123456789')
-        self.assertIn('已入会', reply)
+        _, reply = bus.join_says(bed.service, 'ou_A', '上线 123456789')
+        self.assertIn('已上线', reply)
         rows = bed.advisor_db_read(
             "SELECT session_id, stream_token FROM sessions WHERE owner_open_id='ou_A' "
             "ORDER BY started_at DESC LIMIT 1")

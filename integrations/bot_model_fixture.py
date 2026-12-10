@@ -13,7 +13,7 @@ class ScenarioModel:
     prompt_version = "scenario-v1"
 
     def plan(self, text, history, snapshot, **kwargs):
-        if text.startswith("入会 "):
+        if text.startswith("上线 "):
             return Intent("join", meeting_ref=text.split(" ", 1)[1])
         if "我想收到会议" in text:
             return Intent("subscribe", meeting_ref=re.search(r"\d{9}", text).group())

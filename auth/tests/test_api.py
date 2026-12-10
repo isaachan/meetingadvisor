@@ -196,7 +196,7 @@ class ApiTests(unittest.TestCase):
 
         _, page, _ = self.get('/oauth/callback?' + parse.urlencode({'code': 'c-1', 'state': state}))
         self.assertIn('登录成功', page)
-        self.assertIn('采集应用', page)
+        self.assertIn('会参谋客户端', page)
 
         status, payload, _ = self.get('/authorize/status?state=' + parse.quote(state))
         result = json.loads(payload)

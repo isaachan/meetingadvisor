@@ -1,6 +1,6 @@
 """Plan-3.2 acceptance: S1 main chain end to end on the fake bed.
 
-小A says 入会 -> authorization link -> fake OAuth -> retry -> calendar check ->
+小A says 上线 -> authorization link -> fake OAuth -> retry -> calendar check ->
 session + stream token -> recorder command rendered (red line asserted) ->
 fake recorder pushes audio -> ingest -> fake STT -> captions persisted.
 """
@@ -28,15 +28,15 @@ class S1MainChainTests(unittest.TestCase):
         bed, bus = self.bed, self.bed.bus
 
         # 1) instruction without credentials -> authorization link
-        _, reply = bus.join_says(bed.service, 'ou_A', '入会 123456789')
+        _, reply = bus.join_says(bed.service, 'ou_A', '上线 123456789')
         self.assertIn('授权', reply)
         link = re.search(r'https?://\S+', reply)
         self.assertTrue(link, reply)
 
         # 2) fake OAuth in the browser role, then retry the instruction
         bed.authorize('ou_A')
-        _, reply = bus.join_says(bed.service, 'ou_A', '入会 123456789')
-        self.assertIn('已入会', reply)
+        _, reply = bus.join_says(bed.service, 'ou_A', '上线 123456789')
+        self.assertIn('已上线', reply)
         self.assertIn('请确保会参谋客户端已开启', reply)
         # red line: no user credentials leak into the chat reply
         self.assertNotIn('stub-ou_A', reply)
@@ -82,10 +82,10 @@ class S1MainChainTests(unittest.TestCase):
         # v2 single-claim: another user takes the second meeting
         bed.authorize('ou_B')
         _, reply = bus.join_says(bed.service, 'ou_B',
-                                '入会 https://vc.feishu.cn/j/987654321?pwd=abc')
-        self.assertIn('已入会', reply)
-        _, reply = bus.join_says(bed.service, 'ou_B', '入会 987654321')
-        self.assertIn('已入会', reply)  # duplicate join stays idempotent
+                                '上线 https://vc.feishu.cn/j/987654321?pwd=abc')
+        self.assertIn('已上线', reply)
+        _, reply = bus.join_says(bed.service, 'ou_B', '上线 987654321')
+        self.assertIn('已上线', reply)  # duplicate join stays idempotent
 
 
 if __name__ == '__main__':

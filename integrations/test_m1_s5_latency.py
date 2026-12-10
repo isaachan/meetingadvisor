@@ -24,8 +24,8 @@ class LatencyTests(unittest.TestCase):
     def test_latency_breakdown(self):
         bed, bus = self.bed, self.bed.bus
         bed.authorize('ou_A')
-        _, reply = bus.join_says(bed.service, 'ou_A', '入会 777000777')
-        self.assertIn('已入会', reply)
+        _, reply = bus.join_says(bed.service, 'ou_A', '上线 777000777')
+        self.assertIn('已上线', reply)
         session_id, token, event = bed.recorder_args('ou_A', '777000777')
 
         ws = bed.ingest_connect(session_id, token)

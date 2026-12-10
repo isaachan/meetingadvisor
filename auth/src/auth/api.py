@@ -29,7 +29,7 @@ _ERROR_MAP = {
 _SUCCESS_PAGE = ('<!doctype html><meta charset="utf-8"><title>授权成功</title>'
                  '<p>授权成功。请回到飞书，重新发送刚才的指令{intent}。</p>')
 _GUI_SUCCESS_PAGE = ('<!doctype html><meta charset="utf-8"><title>登录成功</title>'
-                     '<p>登录成功。请回到采集应用，它会自动继续。</p>')
+                     '<p>登录成功。请回到会参谋客户端，它会自动继续。</p>')
 _DENIED_PAGE = ('<!doctype html><meta charset="utf-8"><title>已取消</title>'
                 '<p>已取消授权，未保存任何凭据。可回到飞书重新发起。</p>')
 _INVALID_PAGE = ('<!doctype html><meta charset="utf-8"><title>链接无效</title>'

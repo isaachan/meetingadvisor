@@ -566,7 +566,7 @@ class BotService:
                     + "\n"
                     + PHASES.get(status["phase"], "状态未知")
                     + "\n"
-                    + ("客户端采集连接已建立" if collecting else "等待客户端开始采集"),
+                    + ("客户端已连接" if collecting else "等待客户端连接"),
                     "actions": buttons,
                 }
             )
@@ -707,7 +707,7 @@ class BotService:
             result = payload.get("result", {})
             name = {supervisor_mode.JOIN: "join", supervisor_mode.END: "end"}.get(str(name), str(name))
             text = {
-                "join": "已入会，会参谋会话已建立。请确保会参谋客户端已开启；采集状态请查看当前状态。",
+                "join": "已上线，会参谋会话已建立。请确保会参谋客户端已开启；连接状态请查看「当前状态」。",
                 "end": "已接收停止请求，收尾完成后会另行通知。",
                 "subscribe": "订阅申请已提交，等待会议负责人同意。",
                 "approve": "已批准订阅，之后的新回答会发送给对方。",
@@ -742,7 +742,7 @@ class BotService:
             if result.get("is_supervisor_session"):
                 text = supervisor_mode.session_header(result, markdown=False) + "\n" + text.replace(
                     "当前状态", "Supervisor 会话")
-            return plain("入会成功" if name == "join" else "操作结果", text)
+            return plain("上线成功" if name == "join" else "操作结果", text)
         if kind == "subscription.requested":
             args = {"request_no": payload["request_no"]}
             return view(
@@ -826,7 +826,7 @@ class BotService:
 
     def _rearm_source_item(self, item, name, original, result, context):
         """After a join/end result, keep the meeting item actionable: a joined
-        item gains 停止会参谋, a stopped item regains 入会 for the same window."""
+        item gains 停止会参谋, a stopped item regains the 上线 action for the same window."""
         if not result:
             return
         actions = []
