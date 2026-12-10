@@ -1,5 +1,7 @@
 # 待办
 
+- [x] **T48 · 音频断线续传诊断**：Advisor 保留序号校验，握手被拒时记录 `resume`、`first_sequence`、已读取的持久化 ACK（未读取则为 `None`）。Advisor 379 项、服务端集成 48 项（跳过 2）及客户端跨仓回归通过。
+
 - [x] **T49 · LLM-Gateway prompt 补充车型代号与软件版本**（2026-12-10 完成）：`llm-gateway/src/llm_gateway/prompts/agent_prompt.txt` 车型代号示例补充 Pisces、Hercules、Leo、Draco、Qinling、Nanling、Kunlun、Dom、Blanc、Castor、Phoenix、Cetus、Mallory 及分款写法（Draco G1.1/G1.2、Cetus G1.1/G1.3），软件版本号补充 BL0350、Cedar210、Cedar+300、Coconut200。仅 prompt 文案。
 
 - [x] **T46 · STT 短音频容错（2026-12-10 本地完成）**：FireRed 跳过不足 100 ms 的识别片段，合法 PCM 分帧不受限；`gap` 清理识别状态并保留源时间轴，正常处理 `stop`。同步 [STT 契约](docs/contracts/CONTRACT_STT_STREAM.md)，保持线协议兼容。STT 52 项、集成 48 项（跳过 2）无失败，本地 FireRedASR2 int8 + Silero WebSocket 回放通过；生产模型和运行库一致性待核对。

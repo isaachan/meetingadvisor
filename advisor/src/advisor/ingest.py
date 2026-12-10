@@ -150,6 +150,7 @@ class _Connection:
         self.claimed = False
         self.sink: SttSession | None = None
         self.sink_finalized = False
+        self.start_server_ack: int | None = None
         self.acked = 0
         self.last_seq = 0
         self.since_ack = 0
@@ -175,15 +176,20 @@ class _Connection:
         if not isinstance(start, dict) or start.get('type') != 'start':
             await self.fail('bad_message', 'first message must be start')
             return
-        if start.get('protocol') != 1:
-            await self.fail('bad_protocol', 'unsupported protocol')
-            return
         try:
+            if start.get('protocol') != 1:
+                raise IngestError('bad_protocol', 'unsupported protocol')
             await self._start(start)
         except IngestError as exc:
-            LOG.warning('ingest start rejected: session=%s source=%s code=%s %s',
+            resume = start.get('resume')
+            first_sequence = start.get('first_sequence')
+            LOG.warning('ingest start rejected: session=%s source=%s code=%s %s '
+                        'resume=%s first_sequence=%s server_acked=%s',
                         start.get('session_id'), start.get('source'),
-                        exc.code, exc.message)
+                        exc.code, exc.message,
+                        resume if type(resume) is bool else None,
+                        first_sequence if type(first_sequence) is int else None,
+                        self.start_server_ack)
             await self.fail(exc.code, exc.message)
             return
         await self._stream()
@@ -232,6 +238,7 @@ class _Connection:
             row = self.store.source_row(self.session_id, self.source)
         assert row is not None
         self.acked = row['acked_sequence']
+        self.start_server_ack = self.acked
         if not start.get('resume'):
             if self.acked and first_sequence != 1:
                 self._release_and_raise('bad_message', 'fresh start must begin at 1')

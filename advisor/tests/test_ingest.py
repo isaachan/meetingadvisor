@@ -395,6 +395,15 @@ class ResumeTests(IngestBase):
         self.assertEqual(ack['sequence'], 6)
         self.assertEqual(len(self.factory.sinks[1].frames), 2)  # overlap not re-fed
 
+    def test_fresh_start_rejection_logs_requested_sequence_and_server_ack(self):
+        self.prime(4)
+        ws = self.client()
+        with self.assertLogs('advisor.ingest', level='WARNING') as logs:
+            self.send(ws, self.start_payload(resume=False, first_sequence=5))
+            self.assertEqual(json.loads(self.recv(ws))['code'], 'bad_message')
+        self.assertIn('resume=False first_sequence=5 server_acked=4', logs.output[0])
+        self.assertNotIn(self.token, logs.output[0])
+
     def test_resume_gap_recorded(self):
         self.prime(4)
         ws = self.client()
