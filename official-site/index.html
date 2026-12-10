@@ -61,7 +61,7 @@
     <details name="faq" open><summary>会参谋是什么？</summary><p>会参谋是飞书会议的 AI 助理。它结合实时讨论与会议材料，在需要时把建议送到你的飞书私聊。</p></details>
     <details name="faq"><summary>谁需要安装桌面客户端？</summary><p>只有会议发起人需要安装会参谋桌面客户端。普通参会者无需安装，直接在飞书里申请订阅即可。</p></details>
     <details name="faq"><summary>支持哪些操作系统？</summary><p>目前支持 macOS 与 Windows 设备，不支持 iOS、Android 等移动设备。安装包与最新版本可在「软件下载」区获取。</p></details>
-    <details name="faq"><summary>macOS 客户端自动更新失败了，怎么办？</summary><p>这是 macOS 的 App Translocation（应用隔离运行）导致的，不是客户端 bug：应用若直接从「下载」目录、DMG 或压缩包临时目录运行，会被挂载到随机的只读临时路径，客户端无法可靠替换自身，因此拒绝自动更新。</p><p>在 Finder 里把 MeetingAdvisor.app 拖到「应用程序」（/Applications）后再启动并重试，不要用命令行移动，也不要从 DMG 直接运行。若已在「应用程序」仍报错，执行 <code>xattr -dr com.apple.quarantine /Applications/MeetingAdvisor.app</code> 后重新启动。</p></details>
+    <details name="faq"><summary>macOS 客户端自动更新失败了，怎么办？</summary><p>这通常与 macOS 的 App Translocation（应用隔离运行）有关：应用若直接从「下载」目录、DMG 或压缩包临时目录运行，可能被挂载到随机的只读临时路径，导致自动更新失败。</p><p>可以尝试在 Finder 里把 MeetingAdvisor.app 拖到「应用程序」（/Applications），从「应用程序」重新启动后再试；不要用命令行移动，也不要从 DMG 直接运行。若仍不成功，可执行 <code>xattr -dr com.apple.quarantine /Applications/MeetingAdvisor.app</code> 后再启动；如果问题依旧，请联系王鹏（pengw.wang）。</p></details>
     <details name="faq"><summary>会参谋会提供录音或完整字幕吗？</summary><p>不会。会参谋围绕会中建议使用实时讨论与会议材料，不提供录音或完整字幕，订阅者也只接收批准后的新回答。</p></details>
     <details name="faq"><summary>参会者如何申请和审批订阅？</summary><p>非组织者在会议列表点击「订阅」提交申请，由会议负责人「同意」或「拒绝」。批准后只接收之后的新回答，不补发历史回答。</p></details>
     <details name="faq"><summary>如何停止会参谋或取消订阅？</summary><p>组织者在会议列表点击「离开」即可停止会参谋，但不会退出飞书会议；订阅者可在「我的订阅」中「退订」。</p></details>

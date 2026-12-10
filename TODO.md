@@ -1,5 +1,7 @@
 # 待办
 
+- [x] **T53.3 · FAQ macOS 更新失败文案调整**（2026-12-10 完成）：删除「不是客户端 bug」的断言，改为「通常与 App Translocation 有关」「可以尝试…」；仍不成功时提示联系王鹏（pengw.wang）。仅文案。
+
 - [x] **T53.2 · FAQ 新增 macOS 自动更新失败条目**（2026-12-10 完成）：新增问答，简化为「App Translocation 导致、非客户端 bug → 用 Finder 移到 /Applications 后重试 → 仍失败则清除 quarantine 属性」三步；命令以 `<code>` 展示，补对应样式。仅静态页面。
 
 - [x] **T53.1 · FAQ 平台支持文案修正**（2026-12-10 完成）：去掉「laptop」，改为「目前支持 macOS 与 Windows 设备，不支持 iOS、Android 等移动设备」，因为台式机也可使用。仅文案。
