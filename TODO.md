@@ -1,5 +1,7 @@
 # 待办
 
+- [x] **T53.2 · FAQ 新增 macOS 自动更新失败条目**（2026-12-10 完成）：新增问答，简化为「App Translocation 导致、非客户端 bug → 用 Finder 移到 /Applications 后重试 → 仍失败则清除 quarantine 属性」三步；命令以 `<code>` 展示，补对应样式。仅静态页面。
+
 - [x] **T53.1 · FAQ 平台支持文案修正**（2026-12-10 完成）：去掉「laptop」，改为「目前支持 macOS 与 Windows 设备，不支持 iOS、Android 等移动设备」，因为台式机也可使用。仅文案。
 
 - [x] **T53 · 官网新增 FAQ（常见问题）区块**（2026-12-10 完成）：在 `official-site/index.html` 增加「常见问题」站内区块（`<details>` 折叠，默认展开首条），导航新增锚点，下载区编号顺延为 05；内容覆盖安装对象、平台支持、隐私与字幕、订阅审批、停止使用、授权与上线后无建议等高频问题，并同步 `official-site/README.md`。验证：`node --check official-site/site.js`、HTML 标签闭合检查、本地浏览器走查（导航高亮、锚点定位、仅首条展开）及 375px 无横向溢出。仅静态页面，无服务端变更。
