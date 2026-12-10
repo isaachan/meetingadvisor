@@ -1,5 +1,7 @@
 # 待办
 
+- [x] **T46 · STT 短音频容错（2026-12-10 本地完成）**：FireRed 跳过不足 100 ms 的识别片段，合法 PCM 分帧不受限；`gap` 清理识别状态并保留源时间轴，正常处理 `stop`。同步 [STT 契约](docs/contracts/CONTRACT_STT_STREAM.md)，保持线协议兼容。STT 52 项、集成 48 项（跳过 2）无失败，本地 FireRedASR2 int8 + Silero WebSocket 回放通过；生产模型和运行库一致性待核对。
+
 - [x] **T44 · Prompt Studio 错误状态栏自动恢复（2026-12-09 完成）**：`/api/run` 轮询失败时状态栏显示如「HTTP 502」，但后续轮询成功后不会清除，需刷新页面或操作才消失。前端区分瞬态错误（轮询失败、`run.error`）与用户操作错误：成功轮询先清除瞬态错误再应用运行快照，用户操作错误保留到下一次操作。改 `prompt-studio/src/prompt_studio/static/index.html`（`setBanner`/`showError`/`showTransientError`/`clearTransientError` 与 `poll`、`renderRun`），补 `tests/test_frontend.py` 瞬态清除与持久错误用例。测试：prompt-studio 129 通过，ruff 通过、改动文件 pyright 无报错。
 
 - [x] **T43 · 首次授权前自我介绍（2026-12-08 完成）**：Bot 在授权卡片上、`missing_credentials` 含飞书（OAuth 未完成）时，用「开始使用会参谋」作标题并在正文前置自我介绍，强调只支持 laptop（macOS / Windows）、不支持手机，并说明参会者无需客户端；重复遇到 OAuth 缺失时重复展示，不做持久标记。文案常量放新增 `bot/src/bot/onboarding.py`；改 `BotService._error_view`，同步错误与通知两条授权路径天然覆盖。补 bot 测试（飞书缺失出介绍、仅 Jira/NSDP 缺失不出），原有测试不变。测试：bot 94、integrations 48（skip 2）、advisor 378、auth 65、stt-server 48、llm-gateway 101（skip 5）、admin-site 58、prompt-studio 127、shared 7、scripts 26 通过；bot ruff／pyright 与 integrations ruff 通过。

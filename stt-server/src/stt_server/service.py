@@ -17,6 +17,8 @@ import threading
 import time
 from pathlib import Path
 
+from websockets.exceptions import ConnectionClosed
+
 from .auth import AuthError, AuthValidate
 from .session import (FireRedSession, ServerSession, SessionConfigError,
                       fire_red_model)
@@ -274,11 +276,14 @@ class SttService:
                 info['audio_s'] = round(session.fed / 16000.0, 1)
                 info['decode_ms'] = round(session.decode_ms, 0)
                 info['finals'] = finals
-        except Exception:  # noqa: BLE001 - connection torn down
+        except ConnectionClosed:
+            pass  # peer already closed the connection
+        except Exception as exc:  # noqa: BLE001 - connection torn down
             LOG.warning('stt connection aborted: source_id=%s',
                         info.get('source_id', ''), exc_info=True)
             if session is not None:
                 session.cancel()
+                await self._fail(websocket, 'internal', str(exc))
         finally:
             if acquired:
                 self.state.release()

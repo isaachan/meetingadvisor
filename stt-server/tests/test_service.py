@@ -237,12 +237,15 @@ class FakeOfflineStream:
 
 
 class FakeOfflineRecognizer:
-    texts = ['第一句', '收尾句']
+    def __init__(self):
+        self.texts = ['第一句', '收尾句']
 
     def create_stream(self):
         return FakeOfflineStream()
 
     def decode_stream(self, stream):
+        if len(stream.samples) < 1600:
+            raise RuntimeError('ConvInteger: Invalid input shape: {2,39}')
         stream.text = self.texts.pop(0)
 
 
@@ -266,6 +269,8 @@ class FakeVad:
             self.closed.append(FakeSegment(0, 1600))
         elif self.accepted == 3200:
             self.opened = FakeSegment(1600, 1600)
+        elif self.accepted in (1, 1601):
+            self.opened = FakeSegment(self.accepted - 1, 1)
 
     def empty(self):
         return not self.closed
@@ -281,6 +286,11 @@ class FakeVad:
         if self.opened is not None:
             self.closed.append(self.opened)
             self.opened = None
+
+    def reset(self):
+        self.closed.clear()
+        self.opened = None
+        self.accepted = 0
 
 
 class FireRedRoundTripTests(unittest.TestCase):
@@ -335,7 +345,7 @@ class FireRedRoundTripTests(unittest.TestCase):
             future.result(timeout=5)
         except Exception:  # noqa: BLE001 - best effort teardown
             pass
-        cls.loop.call_soon_threadsafe(cls.loop.stop())
+        cls.loop.call_soon_threadsafe(cls.loop.stop)
         cls.thread.join(timeout=5)
         cls.loop.close()
         import shutil
@@ -372,6 +382,23 @@ class FireRedRoundTripTests(unittest.TestCase):
                                      'start_offset': 1600, 'end_offset': 3200})
             stopped = self.recv_json(ws)
             self.assertEqual(stopped, {'type': 'stopped', 'finals': 2})
+
+    def test_short_gap_and_stop_keep_protocol_and_offsets(self):
+        with self.connect() as ws:
+            ws.send(json.dumps({'type': 'start', 'protocol': 1,
+                                'source_id': 'mic', 'rate': 16000,
+                                'channels': 1}))
+            self.assertEqual(self.recv_json(ws)['type'], 'started')
+            ws.send(audio(1))
+            ws.send(json.dumps({'type': 'gap'}))
+            ws.send(audio(1600))
+            self.assertEqual(self.recv_json(ws), {
+                'type': 'final', 'text': '第一句',
+                'start_offset': 1, 'end_offset': 1601,
+            })
+            ws.send(audio(1))
+            ws.send(json.dumps({'type': 'stop'}))
+            self.assertEqual(self.recv_json(ws), {'type': 'stopped', 'finals': 1})
 
 
 if __name__ == '__main__':

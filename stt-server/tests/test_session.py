@@ -28,6 +28,7 @@ class FakeSherpaRecognizer:
         self.reset_count = 0
 
     def create_stream(self):
+        self.stream = FakeSherpaStream()
         return self.stream
 
     def is_ready(self, stream):
@@ -113,6 +114,12 @@ class FakeVad:
             self.closed.append(self.opened)
             self.opened = None
 
+    def reset(self):
+        self.closed.clear()
+        self.opened = None
+        self.accepted = 0
+        self.chunks.clear()
+
 
 def pcm16(samples: int, value: int = 8000) -> bytes:
     return struct.pack('<h', value) * samples
@@ -155,6 +162,18 @@ class ServerSessionTests(unittest.TestCase):
         self.assertEqual([(e.status, e.text, e.end_offset) for e in events],
                          [(FINAL, '被打断的话', 3200)])
 
+    def test_gap_without_final_starts_a_fresh_stream_at_boundary(self):
+        session = self.make()
+        session.feed_samples(pcm16(1))
+        old_stream = self.recognizer.stream
+        self.assertEqual(session.feed_gap(), [])
+        self.assertTrue(old_stream.finished)
+        self.assertEqual(self.recognizer.stream.accepted, 0)
+        self.recognizer.text = '开麦后的话'
+        events = session.feed_samples(pcm16(1600))
+        self.assertEqual([(e.start_offset, e.end_offset) for e in events],
+                         [(1, 1601)])
+
     def test_close_flushes_trailing_text(self):
         session = self.make()
         session.feed_samples(pcm16(1600))
@@ -193,7 +212,7 @@ class FireRedSessionTests(unittest.TestCase):
         session = self.make(texts=('第一句识别文本',))
         self.assertEqual(session.feed_samples(pcm16(1600)), [])
         self.vad.closed.append(FakeSpeechSegment(1600, 3200))
-        events = session.feed_samples(pcm16(1600))
+        events = session.feed_samples(pcm16(3200))
         self.assertEqual([(e.status, e.text, e.start_offset, e.end_offset)
                           for e in events],
                          [(FINAL, '第一句识别文本', 1600, 4800)])
@@ -213,12 +232,38 @@ class FireRedSessionTests(unittest.TestCase):
 
     def test_gap_flushes_open_segment(self):
         session = self.make(texts=('被打断的话',))
-        session.feed_samples(pcm16(1600))
+        session.feed_samples(pcm16(3200))
         self.vad.opened = FakeSpeechSegment(0, 3200)
         events = session.feed_gap()
         self.assertEqual([(e.status, e.text, e.start_offset, e.end_offset)
                           for e in events],
                          [(FINAL, '被打断的话', 0, 3200)])
+
+    def test_short_closed_segments_do_not_block_next_segment(self):
+        session = self.make(texts=('完整语句',))
+        self.vad.closed.extend([FakeSpeechSegment(0, 0),
+                                FakeSpeechSegment(0, 1024),
+                                FakeSpeechSegment(1024, 1600)])
+        events = session.feed_samples(pcm16(2624))
+        self.assertEqual(self.recognizer.decoded_lengths, [1600])
+        self.assertEqual([(e.text, e.start_offset, e.end_offset) for e in events],
+                         [('完整语句', 1024, 2624)])
+        self.assertTrue(self.vad.empty())
+
+    def test_short_gap_tail_discards_vad_state_but_preserves_timeline(self):
+        session = self.make(texts=('开麦后的话',))
+        session.feed_samples(pcm16(1025))
+        self.vad.opened = FakeSpeechSegment(0, 1024)
+        self.assertEqual(session.feed_gap(), [])
+        self.assertEqual(self.vad.accepted, 0)
+        self.assertEqual(session.fed, 1025)
+        self.assertEqual(session.feed_gap(), [])  # repeated gap consumes no samples
+        self.vad.closed.append(FakeSpeechSegment(0, 1600))
+        events = session.feed_samples(pcm16(1600))
+        self.assertEqual(self.recognizer.decoded_lengths, [1600])
+        self.assertEqual([(e.text, e.start_offset, e.end_offset) for e in events],
+                         [('开麦后的话', 1025, 2625)])
+
     def test_close_flushes_open_segment_once(self):
         session = self.make(texts=('收尾句',))
         session.feed_samples(pcm16(1600))

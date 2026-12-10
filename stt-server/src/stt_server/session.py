@@ -31,6 +31,11 @@ VAD_MIN_SILENCE_S = 0.5
 VAD_MIN_SPEECH_S = 0.25
 VAD_MAX_SPEECH_S = 15.0
 VAD_BUFFER_S = 60
+# FireRed's encoder subsamples with two unpadded stride-2, kernel-3
+# convolutions. It needs at least 7 fbank frames; 100 ms gives 8 with
+# sherpa's 25 ms window, 10 ms shift and snip_edges. This is an internal
+# segment guard, not a PCM frame-size requirement.
+FIRE_RED_MIN_SEGMENT_SAMPLES = RATE // 10
 
 
 def fire_red_model(model_dir: Path) -> bool:
@@ -133,19 +138,6 @@ class ServerSession:
     def _utterance_start(self) -> int:
         return self._last_final_end if self._last_final_end is not None else 0
 
-    def _flush(self) -> list[SttEvent]:
-        recognizer = self._recognizer
-        assert recognizer is not None
-        events: list[SttEvent] = []
-        text = recognizer.get_result(self._stream).strip()
-        if text:
-            events.append(SttEvent(FINAL, text, self._utterance_start(),
-                                   self._fed))
-            self._last_final_end = self._fed
-        recognizer.reset(self._stream)
-        self._last_partial = ''
-        return events
-
     def feed_samples(self, pcm: bytes) -> list[SttEvent]:
         if self._stream is None:
             raise RuntimeError('session not started')
@@ -175,7 +167,15 @@ class ServerSession:
         """Explicit pause boundary: close the open utterance."""
         if self._stream is None:
             return []
-        return self._flush()
+        events = self.close() if self._fed > self._utterance_start() else []
+        recognizer = self._recognizer
+        assert recognizer is not None
+        # A reset for automatic endpoints can retain queued features. A gap
+        # must instead start a clean stream even if no final was emitted.
+        self._stream = recognizer.create_stream()
+        self._last_final_end = self._fed
+        self._last_partial = ''
+        return events
 
     def close(self) -> list[SttEvent]:
         """End of stream: pad and flush the trailing utterance."""
@@ -228,6 +228,7 @@ class FireRedSession:
         self._vad = None
         self._np = None
         self._fed = 0  # samples received since connection origin
+        self._vad_origin = 0  # connection offset of VAD's local sample zero
         self._decode_ms = 0.0
 
     @property
@@ -305,10 +306,13 @@ class FireRedSession:
         assert vad is not None
         while not vad.empty():
             segment = vad.front
-            text = self._decode(segment.samples)
-            if text:
-                events.append(SttEvent(FINAL, text, segment.start,
-                                       segment.start + len(segment.samples)))
+            start = self._vad_origin + segment.start
+            samples = segment.samples
+            end = min(self._fed, start + len(samples))
+            if end - start >= FIRE_RED_MIN_SEGMENT_SAMPLES:
+                text = self._decode(samples[:end - start])
+                if text:
+                    events.append(SttEvent(FINAL, text, start, end))
             vad.pop()
         return events
 
@@ -326,7 +330,11 @@ class FireRedSession:
         if self._vad is None:
             return []
         self._vad.flush()
-        return self._drain()
+        events = self._drain()
+        # Flush alone leaves VAD state and buffered sub-window samples behind.
+        self._vad.reset()
+        self._vad_origin = self._fed
+        return events
 
     def close(self) -> list[SttEvent]:
         """End of stream: flush the open VAD segment, if any."""
