@@ -4,11 +4,13 @@
 
 - [x] **T50 · 官网文案微调**（2026-12-10 完成）：`official-site/index.html` 桌面客户端描述中「系统托盘」改为「Windows 系统托盘」。仅文案，无需跑测试。
 
-- [x] **T48 · 音频断线续传诊断**：Advisor 保留序号校验，握手被拒时记录 `resume`、`first_sequence`、已读取的持久化 ACK（未读取则为 `None`）。Advisor 379 项、服务端集成 48 项（跳过 2）及客户端跨仓回归通过。
-
 - [x] **T49 · LLM-Gateway prompt 补充车型代号与软件版本**（2026-12-10 完成）：`llm-gateway/src/llm_gateway/prompts/agent_prompt.txt` 车型代号示例补充 Pisces、Hercules、Leo、Draco、Qinling、Nanling、Kunlun、Dom、Blanc、Castor、Phoenix、Cetus、Mallory 及分款写法（Draco G1.1/G1.2、Cetus G1.1/G1.3），软件版本号补充 BL0350、Cedar210、Cedar+300、Coconut200。仅 prompt 文案。
 
+- [x] **T48 · 音频断线续传诊断**：Advisor 保留序号校验，握手被拒时记录 `resume`、`first_sequence`、已读取的持久化 ACK（未读取则为 `None`）。Advisor 379 项、服务端集成 48 项（跳过 2）及客户端跨仓回归通过。
+
 - [x] **T46 · STT 短音频容错（2026-12-10 本地完成）**：FireRed 跳过不足 100 ms 的识别片段，合法 PCM 分帧不受限；`gap` 清理识别状态并保留源时间轴，正常处理 `stop`。同步 [STT 契约](docs/contracts/CONTRACT_STT_STREAM.md)，保持线协议兼容。STT 52 项、集成 48 项（跳过 2）无失败，本地 FireRedASR2 int8 + Silero WebSocket 回放通过；生产模型和运行库一致性待核对。
+
+- [ ] **T45 · 外部邀请前性能压测（loadtest 模块）**（2026-12-09 立项，方案文档已落，脚本/代码待实现）：评估当前硬件可稳定支撑多少并发会议，验收基线 10 场并发、SLO `end_to_end_ms p95 ≤ 30s` / `final p95 ≤ 2s`（含 40% 余量）。在 bench VM（同 OS/STT/LLM）复刻，Prod/官网只读不参与；完全不碰飞书/OAuth（假 auth+假日历造会话），真模型仅用于 SLO 验收。分 P0–P5：单场画像 → 组件隔离 → 全链路阶梯(1..20) → 规格收敛 → mic 突发 → 长稳/超载。完整方案见 [loadtest/README.md](loadtest/README.md)，简要见 [docs/plans/LOADTEST.md](docs/plans/LOADTEST.md)。预判 `stt-server --max-sessions=8`、`llm-gateway --workers=4` 先于硬件成为瓶颈。
 
 - [x] **T44 · Prompt Studio 错误状态栏自动恢复（2026-12-09 完成）**：`/api/run` 轮询失败时状态栏显示如「HTTP 502」，但后续轮询成功后不会清除，需刷新页面或操作才消失。前端区分瞬态错误（轮询失败、`run.error`）与用户操作错误：成功轮询先清除瞬态错误再应用运行快照，用户操作错误保留到下一次操作。改 `prompt-studio/src/prompt_studio/static/index.html`（`setBanner`/`showError`/`showTransientError`/`clearTransientError` 与 `poll`、`renderRun`），补 `tests/test_frontend.py` 瞬态清除与持久错误用例。测试：prompt-studio 129 通过，ruff 通过、改动文件 pyright 无报错。
 
