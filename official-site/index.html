@@ -24,6 +24,7 @@
 @media(max-width:680px){.nav{height:auto;min-height:58px;flex-wrap:wrap;padding-top:10px}.nav>.btn{margin-left:auto}.navlinks{order:1;width:100%;height:36px;justify-content:space-between}.navlinks a:first-child,.navlinks a:nth-child(2){display:grid}section[id]{scroll-margin-top:96px}}
 @media(max-width:380px){.metric strong{font-size:21px}}
 .platform summary{cursor:pointer}.platform summary::after{content:"+";color:var(--link)}.platform details[open] summary::after{content:"−"}.platform .guide{margin-top:10px;font-size:13px;max-width:34ch}
+.faq-list{max-width:850px;margin-top:36px;border-top:1px solid var(--line)}.faq-list details{border-bottom:1px solid var(--line)}.faq-list summary{display:flex;align-items:center;justify-content:space-between;gap:16px;list-style:none;cursor:pointer;padding:20px 0;font-size:17px;font-weight:600;letter-spacing:-.02em}.faq-list summary::-webkit-details-marker{display:none}.faq-list summary::after{content:"+";flex:none;color:var(--link);font:600 20px/1 ui-monospace,SFMono-Regular,monospace}.faq-list details[open] summary::after{content:"−"}.faq-list p{margin:0 0 22px;font-size:15px;line-height:1.85;max-width:74ch}
 </style>
 </head>
 <body id="top">
@@ -36,7 +37,7 @@
 <symbol id="mac" viewBox="0 0 24 24"><path d="M3 4h18v13H3zm5 17h8m-4-4v4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="win" viewBox="0 0 24 24"><path d="M3 5.5 21 3v18L3 18.5zm8-1v15M3 12h18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
 </defs></svg>
-<header class="top"><div class="wrap nav"><a class="brand" href="#top"><span class="mark"><svg class="icon"><use href="#logo"/></svg></span>会参谋</a><nav class="navlinks" aria-label="官网导航"><a href="#about">产品背景</a><a href="#features">核心功能</a><a href="#demo">产品演示</a></nav><a class="btn primary" href="#download"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>下载客户端</a></div></header>
+<header class="top"><div class="wrap nav"><a class="brand" href="#top"><span class="mark"><svg class="icon"><use href="#logo"/></svg></span>会参谋</a><nav class="navlinks" aria-label="官网导航"><a href="#about">产品背景</a><a href="#features">核心功能</a><a href="#demo">产品演示</a><a href="#faq">常见问题</a></nav><a class="btn primary" href="#download"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>下载客户端</a></div></header>
 <main>
 <section class="hero dark" aria-labelledby="headline"><div class="wrap hero-inner">
 <div class="hero-copy"><p class="eyebrow">Meeting Adviser / 飞书会议 AI 助理</p><h1 id="headline">关键时刻，<br><span>心里有数。</span></h1><p class="lead">会参谋听懂正在进行的讨论，结合会议材料，在需要时把建议送到你的飞书私聊。</p><div class="actions"><a class="btn primary" href="#download"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>下载桌面客户端</a><a class="btn" href="#demo"><svg class="icon" aria-hidden="true"><use href="#play"/></svg>看产品演示</a></div><p class="hero-meta"><i class="dot"></i>组织者使用桌面客户端 · 参会者只需飞书</p></div>
@@ -54,8 +55,21 @@
 <article class="panel"><span class="mono">03 / 桌面客户端</span><h3>一个小窗，看清连接状态。</h3><p>飞书链接登录，在桌面小窗查看连接状态，也可通过 Windows 系统托盘或 macOS 菜单栏管理连接。</p></article>
 </div></div></section>
 <section class="section dark" id="demo"><div class="wrap demo-layout"><div class="demo-copy"><p class="eyebrow">03 / 产品演示</p><h2>看一次，<br>就知道怎么用。</h2><p>跟着一场产品发布评审，走完上线、订阅和结束使用的完整流程。卡片可点击，结果以纯文本送达。</p><div class="demo-switch" role="group" aria-label="演示场景"><button type="button" data-demo="0" aria-pressed="true"><b class="mono">01</b> 上线并收到建议 <span aria-hidden="true">→</span></button><button type="button" data-demo="1" aria-pressed="false"><b class="mono">02</b> 申请与审批订阅 <span aria-hidden="true">→</span></button><button type="button" data-demo="2" aria-pressed="false"><b class="mono">03</b> 结束使用 <span aria-hidden="true">→</span></button></div></div><div class="demo-stage"><div class="stage-top mono"><span>Product Walkthrough</span><span>交互演示</span></div><div class="scene"><div class="scene-head"><span class="mono" id="scene-label">场景 01 · 上线并收到建议</span><span class="tag card" id="scene-type">交互卡片</span></div><span class="scene-meta mono" id="scene-meta">会议列表</span><div aria-live="polite" aria-atomic="true"><h3 id="scene-title">产品发布评审</h3><p id="scene-body">12-08 14:00–15:00 · 会议号 884 201 · 进行中 · 你是组织者</p></div><div class="bubble-actions" id="scene-buttons"><span class="mock-btn primary">上线</span></div><div class="scene-actions"><button class="btn" id="scene-next" type="button">下一步 →</button><span class="mono" id="scene-count">01 / 05</span></div></div></div></div></section>
+<section class="section wrap" id="faq">
+  <div class="feature-head"><p class="eyebrow">04 / 常见问题</p><h2>开始使用前，<br>你可能想知道。</h2><p>从安装、授权到订阅和结束使用，这里汇总了最常见的几个问题。</p></div>
+  <div class="faq-list">
+    <details name="faq" open><summary>会参谋是什么？</summary><p>会参谋是飞书会议的 AI 助理。它结合实时讨论与会议材料，在需要时把建议送到你的飞书私聊。</p></details>
+    <details name="faq"><summary>谁需要安装桌面客户端？</summary><p>只有会议发起人需要安装会参谋桌面客户端。普通参会者无需安装，直接在飞书里申请订阅即可。</p></details>
+    <details name="faq"><summary>支持哪些操作系统？</summary><p>目前支持 macOS 与 Windows 的 laptop 设备，暂不支持手机。安装包与最新版本可在「软件下载」区获取。</p></details>
+    <details name="faq"><summary>会参谋会提供录音或完整字幕吗？</summary><p>不会。会参谋围绕会中建议使用实时讨论与会议材料，不提供录音或完整字幕，订阅者也只接收批准后的新回答。</p></details>
+    <details name="faq"><summary>参会者如何申请和审批订阅？</summary><p>非组织者在会议列表点击「订阅」提交申请，由会议负责人「同意」或「拒绝」。批准后只接收之后的新回答，不补发历史回答。</p></details>
+    <details name="faq"><summary>如何停止会参谋或取消订阅？</summary><p>组织者在会议列表点击「离开」即可停止会参谋，但不会退出飞书会议；订阅者可在「我的订阅」中「退订」。</p></details>
+    <details name="faq"><summary>上线后为什么还没收到建议？</summary><p>「上线」只代表会话建立，还需要会参谋客户端保持连接并确认已开始工作。连接状态可在「当前状态」查看。</p></details>
+    <details name="faq"><summary>需要完成哪些授权？</summary><p>首次使用需要完成飞书授权；查询版本计划或 Jira 等材料时，会按授权卡片提示补充对应凭据。按「检查并继续」完成即可。</p></details>
+  </div>
+</section>
 <section class="section wrap" id="download">
-  <div class="download-head"><p class="eyebrow">04 / 软件下载</p><h2>下一场会，带上会参谋。</h2><p>会议发起人使用桌面客户端，参会者可直接在飞书申请订阅。</p></div>
+  <div class="download-head"><p class="eyebrow">05 / 软件下载</p><h2>下一场会，带上会参谋。</h2><p>会议发起人使用桌面客户端，参会者可直接在飞书申请订阅。</p></div>
   <div class="distribution panel">
     <div class="distribution-bar"><h3>会参谋桌面客户端</h3><div class="distribution-count"><span class="unit">累计下载</span><strong id="stat-downloads">—</strong><span class="unit">次</span><span class="sample" id="downloads-as-of">暂未公开</span></div></div>
     <div class="download-grid">

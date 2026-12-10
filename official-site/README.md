@@ -10,7 +10,7 @@
 python3 -m http.server 18744 --bind 127.0.0.1 --directory official-site
 ```
 
-在浏览器打开 <http://127.0.0.1:18744/>。`index.html` 包含页面和样式，`site.js` 负责三组分步演示、导航高亮、累计统计和下载链接加载。
+在浏览器打开 <http://127.0.0.1:18744/>。`index.html` 包含页面和样式（含「常见问题」FAQ 区块），`site.js` 负责三组分步演示、导航高亮、累计统计和下载链接加载。
 
 下载区展示 GitHub Releases 的累计下载次数，以及 macOS / Windows 最新稳定版的直链和版本号。参与会议场次、累计辅助时长与建议条数由部署脚本安装的定时任务拉取到 `stats/stats.json` 后展示；下载数与最新版链接由另一个每 5 分钟运行的定时任务从 `meetingadvisor-client` 仓拉取到 `stats/downloads.json`。两者失败时都保留上一份，从未成功时显示「—」或回退到 release 页面。会议口径见[公开统计方案](../docs/plans/PUBLIC_STATS.md)，下载口径、GitHub 鉴权与回滚见[下载统计方案](../docs/plans/DOWNLOAD_STATS.md)。演示暂用站内分步示例，拿到正式录屏后可替换对应演示区的内容。
 
