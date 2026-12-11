@@ -251,7 +251,8 @@ class ReplayRun:
                 if not isinstance(item, dict):
                     continue
                 provider = item.get('provider') or '?'
-                url = item.get('submit_url') or item.get('authorize_url') or ''
+                url = (item.get('manage_url') or item.get('authorize_url')
+                       or item.get('submit_url') or '')
                 parts.append(f'{provider}: {url}')
             if parts:
                 message += '; missing credentials -> ' + '; '.join(parts)

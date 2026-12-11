@@ -101,11 +101,11 @@ class AuthClient(_JsonClient):
     def submit_provider_token(self, open_id: str, provider: str, token: str) -> str:
         if provider not in ('nsdp', 'jira'):
             raise ValueError('provider must be nsdp or jira')
-        started = self._request('POST', '/token-submissions/start',
-                                body={'open_id': open_id, 'provider': provider})
-        state = _state((started or {}).get('submit_url'), 'submit_url')
-        page = self._request('POST', f'/{provider}/submit?state={parse.quote(state)}',
-                             form={'token': token})
+        started = self._request('POST', '/credentials/manage/start',
+                                body={'open_id': open_id})
+        state = _state((started or {}).get('manage_url'), 'manage_url')
+        page = self._request('POST', f'/credentials/manage?state={parse.quote(state)}',
+                             form={'provider': provider, 'token': token})
         if isinstance(page, str) and '已保存' not in page:
             raise ClientError(0, 'token_rejected', page[:200])
         return page if isinstance(page, str) else ''

@@ -456,20 +456,20 @@ class TestBed:
         from urllib.parse import parse_qs, urlencode, urlsplit
         opener = request.build_opener(request.ProxyHandler({}))
         req = request.Request(
-            f'http://127.0.0.1:{self.ports["auth"]}/token-submissions/start',
-            data=json.dumps({'open_id': open_id, 'provider': provider}).encode(),
+            f'http://127.0.0.1:{self.ports["auth"]}/credentials/manage/start',
+            data=json.dumps({'open_id': open_id}).encode(),
             method='POST', headers={'Content-Type': 'application/json'})
         with opener.open(req, timeout=5) as response:
             payload = json.loads(response.read())
-        state = parse_qs(urlsplit(payload['submit_url']).query)['state'][0]
+        state = parse_qs(urlsplit(payload['manage_url']).query)['state'][0]
         form = request.Request(
-            f'http://127.0.0.1:{self.ports["auth"]}/{provider}/submit?state={state}',
-            data=urlencode({'token': token}).encode(), method='POST',
+            f'http://127.0.0.1:{self.ports["auth"]}/credentials/manage?state={state}',
+            data=urlencode({'provider': provider, 'token': token}).encode(), method='POST',
             headers={'Content-Type': 'application/x-www-form-urlencoded'})
         with opener.open(form, timeout=5) as response:
             page = response.read().decode()
         assert '已保存' in page, page
-        return payload['submit_url']
+        return payload['manage_url']
 
     def nsdp_invalidate(self, open_id):
         req = request.Request(

@@ -43,11 +43,10 @@ class StubHandler(BaseHTTPRequestHandler):
                 {'authorize_url': 'http://localhost/oauth/callback?state=st1'}))
         elif path == '/oauth/callback':
             self._reply(200, '授权成功', 'text/html')
-        elif path == '/token-submissions/start':
-            provider = json.loads(body)['provider']
+        elif path == '/credentials/manage/start':
             self._reply(200, json.dumps(
-                {'submit_url': f'http://localhost/{provider}/submit?state=st2'}))
-        elif path in ('/nsdp/submit', '/jira/submit'):
+                {'manage_url': 'http://localhost/credentials/manage?state=st2'}))
+        elif path == '/credentials/manage':
             self._reply(200, '已保存', 'text/html')
         elif path == '/sessions':
             self._reply(200, json.dumps({
@@ -102,9 +101,11 @@ class ClientTests(unittest.TestCase):
     def test_provider_token_goes_in_form(self):
         self.auth().submit_provider_token('ou_1', 'nsdp', 'secret-token')
         submit = [item for item in StubHandler.requests
-                  if urlsplit(item['path']).path == '/nsdp/submit'][0]
+                  if urlsplit(item['path']).path == '/credentials/manage'][0]
         self.assertNotIn('secret-token', submit['path'])
-        self.assertEqual(parse_qs(submit['body'].decode()), {'token': ['secret-token']})
+        self.assertEqual(parse_qs(urlsplit(submit['path']).query), {'state': ['st2']})
+        self.assertEqual(parse_qs(submit['body'].decode()),
+                         {'provider': ['nsdp'], 'token': ['secret-token']})
 
     def test_create_session_sends_idempotency_and_meeting(self):
         response = self.advisor().create_session('ou_1', '123456789')
