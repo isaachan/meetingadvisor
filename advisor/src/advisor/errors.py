@@ -49,7 +49,8 @@ class CalendarError(Exception):
     """Calendar or live-meeting lookup failure identified by a contract code."""
 
     def __init__(self, code):
-        self.code = code  # meeting_not_found | not_organizer | outside_window
+        # meeting_not_found | calendar_not_found | not_organizer | outside_window
+        self.code = code
         super().__init__(code)
 
 

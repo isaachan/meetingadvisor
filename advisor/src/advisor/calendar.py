@@ -44,6 +44,8 @@ CHAT_MEMBERS_PATH = ('/open-apis/calendar/v4/calendars/{calendar_id}/events/'
 LIST_RANGE_SECONDS = 12 * 3600
 WINDOW_SECONDS = 30 * 60
 MAX_RESPONSE_BYTES = 1 << 18
+CALENDARS_PAGE_SIZE = 1000  # API maximum; one page covers typical accounts
+CALENDARS_PAGE_CAP = 5  # bound on pages when has_more/page_token never settle
 ATTENDEE_PAGE_CAP = 20  # 20 pages x 100 = 2000 invitees per occurrence
 TOKEN_INVALID_CODES = frozenset({20005, 99991661, 99991663, 99991668, 99991677})
 ID_TEXT = re.compile(r'[A-Za-z0-9_.@~-]{1,256}\Z')
@@ -420,20 +422,48 @@ class FeishuCalendarValidator:
         meetings.sort(key=lambda item: item['start_ts'])
         return {'now': now, 'meetings': meetings[:limit]}
 
-    def _window_events(self, now, owner_open_id):
-        data = self._data(CALENDARS_PATH, {'page_size': 50}, owner_open_id)
-        items = data.get('calendar_list') if isinstance(data, dict) else None
-        if not isinstance(items, list):
-            raise CalendarError('auth_unavailable')
-        calendar_id = None
-        for item in items:
-            if isinstance(item, dict) and item.get('type') == 'primary':
+    def _primary_calendar_id(self, owner_open_id):
+        """The owner's own primary calendar id, not a subscribed one.
+
+        The list API is paginated and mixes subscribed Exchange calendars and
+        other users' primary calendars (``role=free_busy_reader``) with the
+        owner's own (``role=owner``); only the latter holds readable events.
+        Feishu may return fewer items than ``page_size`` regardless of
+        ``has_more``, so keep paging until found, exhausted, or capped.
+        """
+        query = {'page_size': CALENDARS_PAGE_SIZE}
+        pages, seen, types = 0, 0, {}
+        while pages < CALENDARS_PAGE_CAP:
+            data = self._data(CALENDARS_PATH, query, owner_open_id)
+            if not isinstance(data, dict):
+                raise CalendarError('auth_unavailable')
+            items = data.get('calendar_list')
+            if not isinstance(items, list):
+                raise CalendarError('auth_unavailable')
+            pages += 1
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                kind = item.get('type') if isinstance(item.get('type'), str) else 'unknown'
+                types[kind] = types.get(kind, 0) + 1
+                seen += 1
                 candidate = item.get('calendar_id')
-                if isinstance(candidate, str) and ID_TEXT.fullmatch(candidate):
-                    calendar_id = candidate
-                    break
-        if calendar_id is None:
-            raise CalendarError('meeting_not_found')
+                if (kind == 'primary' and item.get('role') == 'owner'
+                        and not item.get('is_deleted')
+                        and isinstance(candidate, str) and ID_TEXT.fullmatch(candidate)):
+                    LOG.info('primary calendar resolved: owner=%s pages=%d '
+                             'calendars=%d types=%s', owner_open_id, pages, seen, types)
+                    return candidate
+            token = data.get('page_token')
+            if not data.get('has_more') or not isinstance(token, str) or not token:
+                break
+            query = {'page_size': CALENDARS_PAGE_SIZE, 'page_token': token}
+        LOG.warning('primary calendar not found: owner=%s pages=%d calendars=%d types=%s',
+                    owner_open_id, pages, seen, types)
+        raise CalendarError('calendar_not_found')
+
+    def _window_events(self, now, owner_open_id):
+        calendar_id = self._primary_calendar_id(owner_open_id)
         path = EVENTS_PATH.format(calendar_id=parse.quote(calendar_id, safe=''))
         data = self._data(path, {'start_time': now - LIST_RANGE_SECONDS,
                                  'end_time': now + LIST_RANGE_SECONDS,

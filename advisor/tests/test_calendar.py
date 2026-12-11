@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 from advisor.api import CalendarError
 from advisor.auth_client import AuthorizationRequired
 from advisor.calendar import FeishuCalendarValidator
+from advisor.calendar import CALENDARS_PAGE_CAP
 from advisor.calendar import VC_SCOPE
 
 NOW = 2_000_000_000
@@ -70,10 +71,12 @@ class FakeHTTP:
         self.token_invalid_once = token_invalid_once
         self.seen_tokens = []
         self.calls = []
+        self.urls = []
 
     def __call__(self, req, timeout=None):
         path = req.selector.split('?')[0]
         self.calls.append(path)
+        self.urls.append(req.full_url)
         token = req.headers.get('Authorization', '')
         self.seen_tokens.append(token)
         if self.token_invalid_once:
@@ -220,6 +223,79 @@ class ListMeetingsTests(unittest.TestCase):
         result = self.make(events).list_meetings('ou_A')
         self.assertLessEqual(len(result['meetings']), 10)
         self.assertFalse(result['meetings'][0]['is_organizer'])
+
+
+class PrimaryCalendarTests(unittest.TestCase):
+    """2026-12-10 prod incident: the user's own primary calendar was not on the
+    first page of the paginated calendar list, and the old rule took any
+    ``type=primary`` (a subscribed calendar counts too)."""
+
+    CAL = '/open-apis/calendar/v4/calendars'
+
+    def cal(self, calendar_id, kind='primary', role='owner', deleted=False):
+        item = {'calendar_id': calendar_id, 'type': kind, 'role': role}
+        if deleted:
+            item['is_deleted'] = True
+        return item
+
+    def make(self, calendar_response, *, own='cal_x', events=None):
+        http = FakeHTTP({
+            '/open-apis/authen/v1/user_info': {'open_id': 'ou_A', 'union_id': 'un_A'},
+            self.CAL: calendar_response,
+            f'/open-apis/calendar/v4/calendars/{own}/events': {'items': events or []},
+        })
+        return FeishuCalendarValidator(FakeAuth(), opener=http, clock=lambda: NOW), http
+
+    def test_picks_own_primary_after_subscribed_and_exchange(self):
+        page = {'calendar_list': [
+            self.cal('cal_other', role='free_busy_reader'),
+            self.cal('cal_ex', 'exchange', role='owner'),
+            self.cal('cal_dead', deleted=True),
+            self.cal('cal_x'),
+        ], 'has_more': False}
+        validator, http = self.make(page)
+        validator.list_meetings('ou_A')
+        self.assertIn('/open-apis/calendar/v4/calendars/cal_x/events', http.calls)
+
+    def test_follows_page_token_to_find_own_primary(self):
+        def calendar_response(req):
+            if 'page_token=page-2' in req.full_url:
+                return {'calendar_list': [self.cal('cal_x')], 'has_more': False}
+            return {'calendar_list': [self.cal('cal_other', role='free_busy_reader')],
+                    'has_more': True, 'page_token': 'page-2'}
+        validator, http = self.make(calendar_response)
+        validator.list_meetings('ou_A')
+        self.assertIn('/open-apis/calendar/v4/calendars/cal_x/events', http.calls)
+        self.assertTrue(any('page_token=page-2' in url for url in http.urls))
+
+    def test_missing_own_primary_reports_calendar_not_found(self):
+        page = {'calendar_list': [
+            self.cal('cal_other', role='free_busy_reader'),
+            self.cal('cal_ex', 'exchange', role='owner'),
+        ], 'has_more': False}
+        validator, _http = self.make(page)
+        with self.assertLogs('advisor.calendar', level='WARNING') as logs:
+            with self.assertRaises(CalendarError) as ctx:
+                validator.list_meetings('ou_A')
+        self.assertEqual(ctx.exception.code, 'calendar_not_found')
+        self.assertTrue(any('primary calendar not found' in line for line in logs.output))
+
+    def test_page_cap_stops_endless_pagination(self):
+        def calendar_response(_req):
+            return {'calendar_list': [], 'has_more': True, 'page_token': 'same'}
+        validator, http = self.make(calendar_response)
+        with self.assertRaises(CalendarError) as ctx:
+            validator.list_meetings('ou_A')
+        self.assertEqual(ctx.exception.code, 'calendar_not_found')
+        self.assertEqual(sum(self.CAL in url for url in http.urls), CALENDARS_PAGE_CAP)
+
+    def test_ling_shape_many_exchange_before_own(self):
+        calendars = [self.cal(f'ex{i}', 'exchange', role='free_busy_reader')
+                     for i in range(128)]
+        calendars.append(self.cal('cal_x'))
+        validator, http = self.make({'calendar_list': calendars, 'has_more': False})
+        validator.list_meetings('ou_A')
+        self.assertIn('/open-apis/calendar/v4/calendars/cal_x/events', http.calls)
 
 
 class RecurringSeriesTests(unittest.TestCase):

@@ -55,13 +55,20 @@ class FakeCalendar(StubCalendarValidator):
         super().__init__(description)
         self.code = code
         self.live_code = live_code
+        self.live_calls = []
 
     def validate(self, owner_open_id, meeting_ref):
         if self.code:
             raise CalendarError(self.code)
         return super().validate(owner_open_id, meeting_ref)
 
+    def list_meetings(self, owner_open_id, **kwargs):
+        if self.code:
+            raise CalendarError(self.code)
+        return super().list_meetings(owner_open_id, **kwargs)
+
     def validate_live(self, owner_open_id, meeting_no):
+        self.live_calls.append(meeting_no)
         if self.live_code:
             raise CalendarError(self.live_code)
         return super().validate_live(owner_open_id, meeting_no)
@@ -489,6 +496,14 @@ class CreateSessionTests(ApiBase):
         status, body = self.post_error('/sessions', {'owner_open_id': 'x', 'meeting_ref': {}},
                                        key='rej-bad')
         self.assertEqual((status, body['error']['code']), (400, 'bad_message'))
+
+    def test_calendar_not_found_skips_live_fallback(self):
+        self.calendar.code = 'calendar_not_found'
+        status, body = self.post_error('/sessions', {'owner_open_id': 'ou_A',
+                                                     'meeting_ref': {'no': '123456789'}},
+                                       key='rej-calendar-not-found')
+        self.assertEqual((status, body['error']['code']), (409, 'calendar_not_found'))
+        self.assertEqual(self.calendar.live_calls, [])
 
     def test_duplicate_join_is_idempotent_on_both_levels(self):
         _, first = self.join(key='join-fixed')
@@ -954,6 +969,11 @@ class MeetingsApiTests(ApiBase):
             self.assertEqual(exc.code, 409)
             payload = json.loads(exc.read())
             self.assertEqual(payload['error']['code'], 'authorization_required')
+
+    def test_meetings_calendar_not_found(self):
+        self.calendar.code = 'calendar_not_found'
+        status, body = self.get_error('/meetings?owner_open_id=ou_A')
+        self.assertEqual((status, body['error']['code']), (409, 'calendar_not_found'))
 
 
 class CredentialsManageTests(ApiBase):
