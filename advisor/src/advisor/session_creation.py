@@ -118,7 +118,7 @@ class SessionCreator:
                                  ('jira', self.auth.get_jira_token)):
             try:
                 getter(owner)
-            except AuthorizationRequired as exc:
+            except AuthorizationRequired:
                 if provider == 'feishu':
                     try:
                         url = self.auth.authorize_url(owner, f'join:{meeting_no}')
@@ -126,7 +126,11 @@ class SessionCreator:
                         raise ApiError(409, 'auth_unavailable', 'auth node unreachable') from None
                     missing.append({'provider': provider, 'authorize_url': url})
                 else:
-                    missing.append({'provider': provider, 'submit_url': exc.url})
+                    try:
+                        url = self.auth.credentials_manage_url(owner)
+                    except Exception:
+                        raise ApiError(409, 'auth_unavailable', 'auth node unreachable') from None
+                    missing.append({'provider': provider, 'manage_url': url})
             except AuthUnavailable:
                 raise ApiError(409, 'auth_unavailable', 'auth node unreachable') from None
         if missing:

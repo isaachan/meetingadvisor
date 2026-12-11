@@ -101,7 +101,8 @@ class AutoConsumeTests(SupervisorBase):
         from advisor.nsdp import NsdpService
 
         session = self.create()
-        auth = SimpleNamespace(jira_submit_url=lambda owner: 'https://auth/jira/submit?state=x')
+        auth = SimpleNamespace(
+            credentials_manage_url=lambda owner: 'https://auth/credentials/manage?state=x')
         self.supervisor.jira_notifier = NsdpService(auth, self.store, clock=lambda: 1000)
         self.store.insert_owner_notice(session['session_id'], 'ou_A', 'NSDP notice', now=1000)
         self.store.fail_job = lambda *args, **kwargs: None
@@ -112,7 +113,7 @@ class AutoConsumeTests(SupervisorBase):
         rows = [dict(content=r['payload']) for r in self.store._db.execute(
             'SELECT payload FROM bot_notifications WHERE session_id=?',(session['session_id'],))]
         self.assertEqual(len(rows), 2)
-        self.assertTrue(any('Jira' in row['content'] and 'jira/submit' in row['content']
+        self.assertTrue(any('Jira' in row['content'] and 'credentials/manage' in row['content']
                             for row in rows))
 
     def test_tool_authorization_event_notifies_organizer(self):

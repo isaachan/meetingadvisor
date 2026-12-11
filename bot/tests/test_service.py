@@ -532,7 +532,7 @@ class BotServiceTests(unittest.TestCase):
             {"meeting_no": "123456789", "instance_key": "one"},
         )
 
-    def test_authorization_card_renders_http_intranet_submit_links(self):
+    def test_authorization_card_renders_http_intranet_manage_links(self):
         self.advisor.notifications = [
             {
                 "uuid": "n-auth-http",
@@ -547,16 +547,16 @@ class BotServiceTests(unittest.TestCase):
                             "missing_credentials": [
                                 {
                                     "provider": "nsdp",
-                                    "submit_url": (
+                                    "manage_url": (
                                         "http://meetingadvisor-admin.nioint.com"
-                                        "/nsdp/submit?state=a"
+                                        "/credentials/manage?state=a"
                                     ),
                                 },
                                 {
                                     "provider": "jira",
-                                    "submit_url": (
+                                    "manage_url": (
                                         "http://meetingadvisor-admin.nioint.com"
-                                        "/jira/submit?state=b"
+                                        "/credentials/manage?state=a"
                                     ),
                                 },
                             ],
@@ -575,17 +575,14 @@ class BotServiceTests(unittest.TestCase):
         self.assertEqual(
             links,
             {
-                "提交NSDP凭据": (
-                    "http://meetingadvisor-admin.nioint.com/nsdp/submit?state=a"
-                ),
-                "提交 Jira 凭据": (
-                    "http://meetingadvisor-admin.nioint.com/jira/submit?state=b"
+                "打开凭据管理": (
+                    "http://meetingadvisor-admin.nioint.com/credentials/manage?state=a"
                 ),
             },
         )
         self.assertEqual(
             [item["label"] for item in message.view["actions"]],
-            ["提交NSDP凭据", "提交 Jira 凭据", "检查并继续"],
+            ["打开凭据管理", "检查并继续"],
         )
         self.assertIn("链接 10 分钟内有效", message.view["text"])
 
@@ -608,7 +605,7 @@ class BotServiceTests(unittest.TestCase):
                                 },
                                 {
                                     "provider": "jira",
-                                    "submit_url": "https://auth.example/jira",
+                                    "manage_url": "https://auth.example/credentials/manage",
                                 },
                             ],
                         },
@@ -625,7 +622,7 @@ class BotServiceTests(unittest.TestCase):
         self.assertNotIn("采集", message.view["text"])
         self.assertEqual(
             [item["label"] for item in message.view["actions"]],
-            ["授权飞书", "提交 Jira 凭据", "检查并继续"],
+            ["授权飞书", "打开凭据管理", "检查并继续"],
         )
 
     def test_authorization_card_without_feishu_has_no_intro(self):
@@ -643,7 +640,7 @@ class BotServiceTests(unittest.TestCase):
                             "missing_credentials": [
                                 {
                                     "provider": "jira",
-                                    "submit_url": "https://auth.example/jira",
+                                    "manage_url": "https://auth.example/credentials/manage",
                                 }
                             ],
                         },
@@ -655,7 +652,7 @@ class BotServiceTests(unittest.TestCase):
         message = self.transport.dms[-1][1]
         self.assertEqual(message.view["title"], "需要完成授权")
         self.assertNotIn("laptop", message.view["text"])
-        self.assertIn("请在授权页面完成操作", message.view["text"])
+        self.assertIn("请打开凭据管理页面提交缺失的凭据", message.view["text"])
 
     def test_authorization_card_lists_unrenderable_links_as_copyable_text(self):
         self.advisor.notifications = [
@@ -672,7 +669,7 @@ class BotServiceTests(unittest.TestCase):
                             "missing_credentials": [
                                 {
                                     "provider": "nsdp",
-                                    "submit_url": "javascript:alert(1)",
+                                    "manage_url": "javascript:alert(1)",
                                 },
                                 {"provider": "jira"},
                             ],
@@ -685,8 +682,8 @@ class BotServiceTests(unittest.TestCase):
         message = self.transport.dms[-1][1]
         self.assertFalse(any(a.get("url") for a in message.view["actions"]))
         text = message.view["text"]
-        self.assertIn("提交NSDP凭据：`javascript:alert(1)`", text)
-        self.assertIn("提交 Jira 凭据：链接不可用", text)
+        self.assertIn("打开凭据管理：`javascript:alert(1)`", text)
+        self.assertIn("打开凭据管理：链接不可用", text)
         self.assertNotIn("链接 10 分钟内有效", text)
 
     def test_notification_claim_prevents_repeated_delivery(self):

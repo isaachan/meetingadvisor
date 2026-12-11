@@ -14,7 +14,7 @@ class JoinCredentialTests(unittest.TestCase):
 
     def test_missing_links_then_join_without_nsdp(self):
         reply = self.join()
-        for expected in ('授权飞书', '提交 Jira 凭据', '/jira/submit'):
+        for expected in ('授权飞书', '打开凭据管理', '/credentials/manage'):
             self.assertIn(expected, reply)
         self.assertNotIn('/nsdp/submit', reply)
         self.assertEqual(http_get_json(
@@ -24,7 +24,7 @@ class JoinCredentialTests(unittest.TestCase):
         reply = self.join()
         self.assertNotIn('授权飞书', reply)
         self.assertNotIn('/nsdp/submit', reply)
-        self.assertIn('/jira/submit', reply)
+        self.assertIn('/credentials/manage', reply)
 
         self.bed.token_submit('ou_A', 'jira', 'stub-jira-token')
         reply = self.join()

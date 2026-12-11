@@ -659,27 +659,34 @@ class BotService:
             return plain(
                 "操作未完成", ERRORS.get(code, "操作失败，请刷新状态后重试。")
             )
-        labels = {
-            "feishu": "授权飞书",
-            "nsdp": "提交NSDP凭据",
-            "jira": "提交 Jira 凭据",
-        }
+        labels = {"feishu": "授权飞书"}
+        managed_label = "打开凭据管理"
         missing = extra.get("missing_credentials") or [extra]
         intro = "feishu" in {item.get("provider") for item in missing}
         actions, unlinked, linked = [], [], False
+        seen_actions, seen_unlinked = set(), set()
         for item in missing:
-            label = labels.get(item.get("provider"), "前往授权")
-            url = item.get("authorize_url") or item.get("submit_url")
+            if item.get("provider") == "feishu":
+                label, url = labels["feishu"], item.get("authorize_url")
+            else:
+                label, url = managed_label, item.get("manage_url")
             if _linkable_url(url):
+                if url.strip() in seen_actions:
+                    continue
+                seen_actions.add(url.strip())
                 actions.append({"label": label, "url": url.strip()})
                 linked = True
             else:
+                key = (label, url.strip() if isinstance(url, str) else "")
+                if key in seen_unlinked:
+                    continue
+                seen_unlinked.add(key)
                 unlinked.append((label, url.strip() if isinstance(url, str) else ""))
         if resume:
             actions.append(action("检查并继续", "resume", resume))
         lines = []
         if not intro:
-            lines.append("请在授权页面完成操作，然后点击「检查并继续」。")
+            lines.append("请打开凭据管理页面提交缺失的凭据，然后点击「检查并继续」。")
         if linked:
             lines.append("链接 10 分钟内有效。")
         if unlinked:

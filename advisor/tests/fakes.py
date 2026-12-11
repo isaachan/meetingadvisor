@@ -50,9 +50,6 @@ class MockNsdp:
         self.owner_notices = []
         self.jira_notices = []
 
-    def submit_url(self, open_id):
-        return f'https://auth.internal/nsdp/submit?state={open_id}'
-
     def notify_owner(self, session_id, owner_open_id, *, dedupe_s=300.0):
         self.owner_notices.append((session_id, owner_open_id, dedupe_s))
 

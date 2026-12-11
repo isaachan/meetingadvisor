@@ -4,7 +4,7 @@ from urllib import error, parse, request
 
 
 class AuthorizationRequired(Exception):
-    def __init__(self, url, provider='feishu'):
+    def __init__(self, url='', provider='feishu'):
         self.url = url
         self.provider = provider
         self.authorize_url = url  # legacy attribute name (feishu callers)
@@ -67,16 +67,6 @@ class HttpAuthClient:
 
     # -- NSDP provider (CONTRACT_AUTH §8) -------------------------------------
 
-    def nsdp_submit_url(self, open_id):
-        result = self._call('POST', '/token-submissions/start',
-                            {'open_id': open_id, 'provider': 'nsdp'})
-        return result['submit_url']
-
-    def jira_submit_url(self, open_id):
-        result = self._call('POST', '/token-submissions/start',
-                            {'open_id': open_id, 'provider': 'jira'})
-        return result['submit_url']
-
     def credentials_manage_url(self, open_id):
         """Short-lived link to the combined NSDP/Jira credential page (T42)."""
         try:
@@ -86,8 +76,8 @@ class HttpAuthClient:
         return result['manage_url']
 
     def get_nsdp_token(self, open_id):
-        """Returns {'token', 'updated_at'} or raises AuthorizationRequired
-        (url = one-shot submit link) / AuthUnavailable."""
+        """Returns {'token', 'updated_at'} or raises AuthorizationRequired(provider)
+        / AuthUnavailable. Callers mint the manage link themselves."""
         return self._get_personal_token(open_id, 'nsdp')
 
     def get_jira_token(self, open_id):
@@ -99,12 +89,7 @@ class HttpAuthClient:
         except error.HTTPError as exc:
             code = self._error_code(exc)
             if code == 'not_authorized' or exc.code == 404:
-                try:
-                    url = (self.nsdp_submit_url(open_id) if provider == 'nsdp'
-                           else self.jira_submit_url(open_id))
-                except (error.HTTPError, error.URLError, OSError, ValueError, KeyError):
-                    raise AuthUnavailable('submit_start') from None
-                raise AuthorizationRequired(url, provider=provider) from None
+                raise AuthorizationRequired(provider=provider) from None
             if exc.code in (503, 400):
                 raise AuthUnavailable(code or exc.code) from None
             raise AuthUnavailable('internal') from None
