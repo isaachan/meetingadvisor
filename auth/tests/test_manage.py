@@ -118,3 +118,11 @@ class ManagePageTests(unittest.TestCase):
         with self.assertRaises(error.HTTPError) as caught:
             self.post_json('/credentials/manage/start', {'open_id': 'bad'})
         self.assertEqual(caught.exception.code, 400)
+
+    def test_state_ttl_expiry(self):
+        manage = self.start()
+        path = manage['manage_url'][len('https://auth.internal'):]
+        self.service.states.clock = lambda: manage['expires_at'] + 1  # past TTL
+        with self.assertRaises(error.HTTPError) as caught:
+            self.get(path)
+        self.assertEqual(caught.exception.code, 400)

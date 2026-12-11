@@ -36,20 +36,6 @@ _INVALID_PAGE = ('<!doctype html><meta charset="utf-8"><title>链接无效</titl
                  '<p>授权链接无效或已过期，请回到飞书重新发起。</p>')
 _FAILED_PAGE = ('<!doctype html><meta charset="utf-8"><title>授权失败</title>'
                 '<p>授权失败（阶段：{stage}）。请回到飞书重新发起。</p>')
-_TOKEN_FORM_PAGE = ('<!doctype html><meta charset="utf-8"><title>提交 NSDP token</title>'
-                    '<p>请粘贴你的 NSDP token 并提交（链接 10 分钟内有效，一次性）。'
-                    'token 仅保存在会参谋云端、只用于代你查询版本计划，不会出现在聊天里。</p>'
-                    '<form method="post" autocomplete="off">'
-                    '<input type="password" name="token" maxlength="512" required '
-                    'placeholder="NSDP token">'
-                    '<button type="submit">提交</button></form>')
-_TOKEN_SAVED_PAGE = ('<!doctype html><meta charset="utf-8"><title>已保存</title>'
-                     '<p>NSDP token 已保存。后续版本计划查询将使用该凭据。</p>')
-_TOKEN_INVALID_PAGE = ('<!doctype html><meta charset="utf-8"><title>提交无效</title>'
-                       '<p>token 格式无效或链接已失效，未保存任何凭据。请回到飞书重新发起。</p>')
-_JIRA_FORM_PAGE = _TOKEN_FORM_PAGE.replace('NSDP token', 'Jira PAT').replace('版本计划', 'Jira')
-_JIRA_SAVED_PAGE = ('<!doctype html><meta charset="utf-8"><title>已保存</title>'
-                    '<p>Jira PAT 已保存。后续 Jira 查询将使用该凭据。</p>')
 
 _NSDP_APPLY_URL = 'https://nsdp.nioint.com/nsdp/access-tokens/'
 _JIRA_APPLY_URL = ('https://jira.nioint.com/secure/ViewProfile.jspa?selectedTab='
@@ -220,26 +206,6 @@ class _Handler(BaseHTTPRequestHandler):
             raise AuthError('oauth_invalid_callback')
         return value
 
-    def _read_form_token(self):
-        """Single urlencoded field ``token`` (the NSDP submit form body)."""
-        raw_length = self.headers.get('Content-Length')
-        try:
-            length = int(raw_length or '0')
-        except ValueError:
-            raise AuthError('nsdp_invalid_token') from None
-        if not 0 <= length <= 8192:
-            raise AuthError('nsdp_invalid_token')
-        raw = self.rfile.read(length)
-        try:
-            fields = parse.parse_qs(raw.decode('utf-8'),
-                                    keep_blank_values=True, max_num_fields=8)
-        except (ValueError, UnicodeDecodeError):
-            raise AuthError('nsdp_invalid_token') from None
-        values = fields.get('token', [])
-        if set(fields) != {'token'} or len(values) != 1:
-            raise AuthError('nsdp_invalid_token')
-        return values[0]
-
     def _read_manage_form(self):
         """The combined page posts ``provider`` (nsdp|jira) plus ``token``."""
         raw_length = self.headers.get('Content-Length')
@@ -287,17 +253,6 @@ class _Handler(BaseHTTPRequestHandler):
                 self._reply_page(400, _FAILED_PAGE.format(stage=outcome.get('stage', 'validation')))
             else:
                 self._reply_page(400, _INVALID_PAGE)
-            return
-        if parsed.path in ('/nsdp/submit', '/jira/submit'):
-            query = parse.parse_qs(parsed.query, keep_blank_values=True)
-            state = query.get('state', [None])[0]
-            try:
-                (self._service().jira_peek if parsed.path == '/jira/submit'
-                 else self._service().nsdp_peek)(state)
-            except AuthError:
-                self._reply_page(400, _INVALID_PAGE)
-                return
-            self._reply_page(200, _JIRA_FORM_PAGE if parsed.path == '/jira/submit' else _TOKEN_FORM_PAGE)
             return
         if parsed.path == CREDENTIALS_MANAGE_PATH:
             query = parse.parse_qs(parsed.query, keep_blank_values=True)
@@ -369,20 +324,6 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self._reply_json(200, result)
             return
-        if parsed.path == '/token-submissions/start':
-            try:
-                body = self._read_json()
-                if body.get('provider') not in ('nsdp', 'jira'):
-                    raise AuthError('nsdp_invalid_provider')
-                start = (self._service().jira_submission_start if body['provider'] == 'jira'
-                         else self._service().nsdp_submission_start)
-                result = start(body.get('open_id'))
-            except AuthError as exc:
-                status, payload = _api_error(exc)
-                self._reply_json(status, payload)
-                return
-            self._reply_json(200, result)
-            return
         if parsed.path == CREDENTIALS_MANAGE_PATH + '/start':
             try:
                 body = self._read_json()
@@ -415,22 +356,6 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self._redirect(f'{CREDENTIALS_MANAGE_PATH}?state={state}'
                            f'&saved={outcome["provider"]}', status=303)
-            return
-        if parsed.path in ('/nsdp/submit', '/jira/submit'):
-            query = parse.parse_qs(parsed.query, keep_blank_values=True)
-            state = query.get('state', [None])[0]
-            try:
-                submit = (self._service().jira_submit if parsed.path == '/jira/submit'
-                          else self._service().nsdp_submit)
-                outcome = submit(state, self._read_form_token())
-            except AuthError as exc:
-                page = _TOKEN_INVALID_PAGE if exc.reason in ('nsdp_invalid_token',
-                                                             'oauth_state_used',
-                                                             'oauth_unknown_state') else _INVALID_PAGE
-                self._reply_page(400, page)
-                return
-            assert outcome['open_id']
-            self._reply_page(200, _JIRA_SAVED_PAGE if parsed.path == '/jira/submit' else _TOKEN_SAVED_PAGE)
             return
         if parsed.path.startswith('/credentials/') and parsed.path.endswith('/invalidate'):
             open_id = parsed.path[len('/credentials/'):-len('/invalidate')]

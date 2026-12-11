@@ -16,7 +16,7 @@ from urllib import parse
 
 from .constants import (ADMIN_CALLBACK_PATH, ADMIN_LOGIN_INTENT, AUTHORIZE_URL, CALLBACK_PATH,
                         CREDENTIALS_MANAGE_INTENT, CREDENTIALS_MANAGE_PATH, DEFAULT_STATE_TTL_S,
-                        GUI_LOGIN_INTENT, NSDP_INTENT, NSDP_SUBMIT_PATH, SCOPES)
+                        GUI_LOGIN_INTENT, SCOPES)
 from .errors import AuthError
 from .state_table import StateTable
 from .storage import digest
@@ -232,35 +232,7 @@ class AuthService:
         return {'access_token': value['access_token'], 'expires_at': value['expires_at'],
                 'scopes': list(value['scopes'])}
 
-    # -- NSDP token submissions (CONTRACT_AUTH §8) -----------------------------
-
-    def nsdp_submission_start(self, open_id):
-        """One-shot submit link bound to the open_id (same state table/TTL)."""
-        if not valid_open_id(open_id):
-            raise AuthError('oauth_invalid_open_id')
-        entry = self.states.issue(open_id, NSDP_INTENT,
-                                  self.base_url + NSDP_SUBMIT_PATH, '')
-        return {'submit_url': f"{entry['redirect_uri']}?state={entry['state']}",
-                'state': entry['state'], 'expires_at': entry['expires_at']}
-
-    def nsdp_peek(self, state):
-        entry = self.states.peek(state)
-        if entry.get('intent') != NSDP_INTENT:
-            raise AuthError('oauth_invalid_callback')
-        return entry
-
-    def nsdp_submit(self, state, token):
-        """Consume the state (one-shot) and store the token for its open_id."""
-        entry = self.states.take(state)
-        if entry.get('intent') != NSDP_INTENT:
-            raise AuthError('oauth_invalid_callback')
-        open_id = entry['open_id']
-        if not isinstance(token, str) or not token.strip():
-            raise AuthError('nsdp_invalid_token')
-        token = token.strip()
-        with self.nsdp_store.locked(open_id):
-            self.nsdp_store.write(open_id, token, now=self.clock())
-        return {'open_id': open_id}
+    # -- NSDP/Jira personal credentials (CONTRACT_AUTH §8/§9) ------------------
 
     def get_nsdp_token(self, open_id):
         if not valid_open_id(open_id):
@@ -276,30 +248,6 @@ class AuthService:
         with self.nsdp_store.locked(open_id):
             self.nsdp_store.delete(open_id)
         return {'ok': True}
-
-    def jira_submission_start(self, open_id):
-        if not valid_open_id(open_id):
-            raise AuthError('oauth_invalid_open_id')
-        entry = self.states.issue(open_id, 'jira:token', self.base_url + '/jira/submit', '')
-        return {'submit_url': f"{entry['redirect_uri']}?state={entry['state']}",
-                'state': entry['state'], 'expires_at': entry['expires_at']}
-
-    def jira_peek(self, state):
-        entry = self.states.peek(state)
-        if entry.get('intent') != 'jira:token':
-            raise AuthError('oauth_invalid_callback')
-        return entry
-
-    def jira_submit(self, state, token):
-        entry = self.states.take(state)
-        if entry.get('intent') != 'jira:token':
-            raise AuthError('oauth_invalid_callback')
-        if not isinstance(token, str) or not token.strip():
-            raise AuthError('nsdp_invalid_token')
-        open_id = entry['open_id']
-        with self.jira_store.locked(open_id):
-            self.jira_store.write(open_id, token.strip(), now=self.clock())
-        return {'open_id': open_id}
 
     def get_jira_token(self, open_id):
         record = self.jira_store.read(open_id)

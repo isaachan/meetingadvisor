@@ -398,7 +398,7 @@ class CreateSessionTests(ApiBase):
         self.auth.mode = 'missing'
         def missing(provider):
             def check(owner):
-                raise AuthorizationRequired(f'https://auth.internal/{provider}/submit?state=x', provider)
+                raise AuthorizationRequired(provider=provider)
             return check
         self.auth.get_jira_token = missing('jira')
         status, body = self.post_error('/sessions', {'owner_open_id': 'ou_A',
@@ -406,6 +406,10 @@ class CreateSessionTests(ApiBase):
         self.assertEqual(status, 409)
         missing_items = body['error']['missing_credentials']
         self.assertEqual([item['provider'] for item in missing_items], ['feishu', 'jira'])
+        jira_item = missing_items[1]
+        self.assertNotIn('submit_url', jira_item)
+        self.assertTrue(jira_item['manage_url'].startswith(
+            'https://auth.internal/credentials/manage'))
         self.assertEqual(self.spy.started, [])
         self.assertEqual(self.store.list_sessions('ou_A'), [])
 
@@ -421,7 +425,7 @@ class CreateSessionTests(ApiBase):
     def test_reuse_requires_credentials(self):
         self.join(key='original')
         def missing(owner):
-            raise AuthorizationRequired('https://auth.internal/jira/submit?state=x', 'jira')
+            raise AuthorizationRequired(provider='jira')
         self.auth.get_jira_token = missing
         status, body = self.post_error('/sessions', {'owner_open_id': 'ou_A',
                                                      'meeting_ref': {'no': '123456789'}}, key='retry-new')
