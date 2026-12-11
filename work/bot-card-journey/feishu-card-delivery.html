@@ -1,0 +1,385 @@
+<div id="feishu-card-delivery" aria-label="会参谋飞书原生卡片交付流程修订稿">
+  <style>
+    #feishu-card-delivery { color-scheme: light dark; --paper:light-dark(#fff,#202124); --ink:light-dark(#25272a,#eef0f2); --soft:light-dark(#f4f5f7,#2b2d30); --line:light-dark(#9b9fa6,#777d85); --muted-ink:light-dark(#5c626a,#b9bec7); --strong:light-dark(#30343a,#e1e5eb); --on-strong:light-dark(#fff,#202124); color:var(--ink); font-family:ui-sans-serif,system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; font-size:14px; line-height:1.6; }
+    #feishu-card-delivery * { box-sizing:border-box; }
+    #feishu-card-delivery h2,#feishu-card-delivery h3,#feishu-card-delivery p { margin:0; }
+    #feishu-card-delivery h2 { font-size:17px; font-weight:500; }
+    #feishu-card-delivery h3 { font-size:15px; font-weight:500; }
+    #feishu-card-delivery .section { margin-top:30px; }
+    #feishu-card-delivery .section:first-of-type { margin-top:0; }
+    #feishu-card-delivery .section-label { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:baseline; margin-bottom:12px; padding-right:90px; }
+    #feishu-card-delivery .small { font-size:12px; color:var(--muted-ink); }
+    #feishu-card-delivery .route { display:grid; grid-template-columns:minmax(0,1fr) 32px minmax(0,1fr) 32px minmax(0,1fr); gap:8px; align-items:start; }
+    #feishu-card-delivery .parallel { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:24px; align-items:start; }
+    #feishu-card-delivery .pair { display:grid; grid-template-columns:minmax(0,1fr) 40px minmax(0,1fr); gap:12px; align-items:start; }
+    #feishu-card-delivery .plate { min-width:0; }
+    #feishu-card-delivery .cue { margin-bottom:8px; min-height:22px; font-size:12px; color:var(--muted-ink); }
+    #feishu-card-delivery .sketch { background:var(--paper); border:1.3px solid var(--line); border-radius:4px 7px 5px 6px; overflow:hidden; transition:outline-color .15s; }
+    #feishu-card-delivery .sketch.is-current { outline:2px solid var(--ink); outline-offset:4px; }
+    #feishu-card-delivery .top { display:flex; align-items:center; gap:7px; padding:9px 12px; border-bottom:1px solid var(--line); background:var(--soft); font-size:12px; }
+    #feishu-card-delivery .top::after { content:"原生卡片"; margin-left:auto; color:var(--muted-ink); white-space:nowrap; font-size:11px; }
+    #feishu-card-delivery .browser .top::after { content:"网页"; }
+    #feishu-card-delivery .dialog .top::after { content:"原生弹窗"; }
+    #feishu-card-delivery .avatar { width:17px; height:17px; border:1px solid var(--line); border-radius:4px; display:inline-flex; align-items:center; justify-content:center; font-size:11px; }
+    #feishu-card-delivery .content { display:flex; flex-direction:column; gap:12px; padding:15px 13px; }
+    #feishu-card-delivery .buttons { display:flex; flex-wrap:wrap; gap:8px; }
+    #feishu-card-delivery button { appearance:none; font:inherit; font-size:13px; line-height:1.5; padding:6px 10px; min-height:34px; background:var(--paper); color:var(--ink); border:1px solid var(--line); border-radius:4px; white-space:normal; text-align:center; }
+    #feishu-card-delivery button.main { background:var(--strong); color:var(--on-strong); border-color:var(--strong); }
+    #feishu-card-delivery button:focus-visible { outline:2px solid var(--ink); outline-offset:3px; }
+    #feishu-card-delivery button:disabled { cursor:default; opacity:.52; }
+    #feishu-card-delivery .full { width:100%; }
+    #feishu-card-delivery .rule { height:1px; background:var(--line); opacity:.45; }
+    #feishu-card-delivery .rows { display:grid; gap:8px; }
+    #feishu-card-delivery .row { display:flex; gap:8px; justify-content:space-between; flex-wrap:wrap; }
+    #feishu-card-delivery .em { font-weight:500; }
+    #feishu-card-delivery .caption { margin-top:9px; color:var(--muted-ink); font-size:12px; }
+    #feishu-card-delivery .arrow { height:18px; width:100%; color:var(--muted-ink); margin-top:140px; }
+    #feishu-card-delivery .arrow .down { display:none; }
+    #feishu-card-delivery .branch { display:flex; justify-content:center; margin:14px 0 12px; color:var(--muted-ink); font-size:12px; }
+    #feishu-card-delivery .browser { border-radius:7px; }
+    #feishu-card-delivery input { width:100%; font:inherit; padding:9px; border:1px solid var(--line); border-radius:3px; color:var(--ink); background:var(--paper); }
+    #feishu-card-delivery label { display:grid; gap:6px; }
+    #feishu-card-delivery .endnote { border-top:1px solid var(--line); padding-top:12px; margin-top:24px; color:var(--muted-ink); font-size:12px; }
+    #feishu-card-delivery .announcer { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+    @media(max-width:690px) {
+      #feishu-card-delivery .route,#feishu-card-delivery .pair,#feishu-card-delivery .parallel { grid-template-columns:minmax(0,1fr); gap:12px; }
+      #feishu-card-delivery .plate { width:100%; max-width:420px; justify-self:center; }
+      #feishu-card-delivery .arrow { height:28px; width:24px; margin:0; justify-self:center; }
+      #feishu-card-delivery .arrow .across { display:none; }
+      #feishu-card-delivery .arrow .down { display:inline; }
+      #feishu-card-delivery .cue { min-height:0; }
+      #feishu-card-delivery .section-label { padding-right:0; }
+      #feishu-card-delivery .parallel { gap:22px; }
+    }
+    @media(pointer:coarse) { #feishu-card-delivery button { min-height:44px; } }
+    @media(prefers-reduced-motion:reduce) { #feishu-card-delivery .sketch { transition:none; } }
+  </style>
+
+  <div class="section">
+    <div class="section-label"><h2>共同入口 · 先选这次要做什么</h2><span class="small">私聊发送「开始」→ Bot 发送一张新的导航卡</span></div>
+    <div class="route">
+      <div class="plate">
+        <div class="cue">A1 · 可重新获取的导航消息</div>
+        <article class="sketch" id="fc-home" aria-label="欢迎卡片">
+          <div class="top"><span class="avatar">会</span>会参谋 · 私聊</div>
+          <div class="content">
+            <h3>会议里，有我帮你盯着</h3>
+            <p>会议进行时，我会把相关建议发到你的飞书私聊。</p>
+            <div class="rule"></div>
+            <div class="rows"><span class="em">这次你想做什么？</span>
+              <button class="main full" data-go="fc-auth">为我的会议开启会参谋</button>
+              <span class="small">需要在电脑上运行会参谋客户端。</span>
+              <button class="full" data-go="fc-auth">订阅一场会议的建议</button>
+              <span class="small">负责人同意后接收，无需安装客户端。</span>
+            </div>
+            <div class="buttons"><button data-go="fc-running">查看当前状态</button><button data-go="fc-settings">连接与设置</button></div>
+          </div>
+        </article>
+        <p class="caption">这是一条聊天消息，不是固定首页。每次获取都显示最新状态；直接发会议链接也能进入对应流程。</p>
+      </div>
+      <svg class="arrow" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3"><path class="across" d="M1 9H29 M23 3L29 9 23 15"/><path class="down" d="M12 1V26 M6 20L12 26 18 20"/></svg>
+      <div class="plate">
+        <div class="cue">A2 · 仅在尚未授权或授权失效时出现</div>
+        <article class="sketch" id="fc-auth" aria-label="飞书授权卡片">
+          <div class="top"><span class="avatar">会</span>会参谋 · 使用准备</div>
+          <div class="content">
+            <h3>先连接你的飞书</h3>
+            <p>用于识别你的身份，并查找你参与的会议。</p>
+            <p class="small">具体访问范围会在飞书授权页列出。</p>
+            <button class="main full" data-go="fc-auth-complete">授权飞书 ↗</button>
+            <div class="buttons"><button data-go="fc-continue">刷新授权状态</button><button data-go="fc-home">查看使用入口</button></div>
+          </div>
+        </article>
+        <p class="caption">跳转飞书授权页。成功后网页提供「返回飞书」；服务端更新卡片为 G2。不会承诺浏览器自动切回聊天。</p>
+      </div>
+      <svg class="arrow" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3"><path class="across" d="M1 9H29 M23 3L29 9 23 15"/><path class="down" d="M12 1V26 M6 20L12 26 18 20"/></svg>
+      <div class="plate">
+        <div class="cue">A3 · 按这次的目标显示可选会议</div>
+        <article class="sketch" id="fc-meetings" aria-label="选择会议卡片">
+          <div class="top"><span class="avatar">会</span>会参谋 · 选择会议</div>
+          <div class="content">
+            <h3>你想用在哪场会议？</h3>
+            <div class="rows"><span class="em">项目例会</span><span class="small">今天 14:00–15:00 · 你是负责人</span><button class="main" data-go="fc-prepare">为这场会议开启</button></div>
+            <div class="rule"></div>
+            <div class="rows"><span class="em">需求评审</span><span class="small">今天 15:00–16:00 · 你是参会者</span><button data-go="fc-subscribe">申请订阅这场会议</button></div>
+            <p class="small">找不到？直接发送会议号或会议链接。</p>
+          </div>
+        </article>
+        <p class="caption">此处合并示意两种目标；实际列表只展示与所选目标、权限相符的操作。分享入口可直接定位会议。</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-label"><h2>开启路径 · 一张准备卡，逐项变成就绪</h2><span class="small">本次准备内更新原卡；超出平台有效期则重新发送</span></div>
+    <div class="route">
+      <div class="plate">
+        <div class="cue">B1 · 已选中具体会议</div>
+        <article class="sketch" id="fc-prepare" aria-label="会议准备未完成卡片">
+          <div class="top"><span class="avatar">会</span>会参谋 · 项目例会</div>
+          <div class="content">
+            <h3>再准备两项，就能开启</h3>
+            <div class="rows"><span>✓ 飞书已连接</span><span>○ Jira 待连接</span><button data-go="fc-jira">连接 Jira ↗</button><span class="small">让会参谋能读取你有权限访问的工单。</span></div>
+            <div class="rule"></div>
+            <div class="rows"><span>○ 桌面客户端待连接</span><button data-go="fc-ready">安装并连接客户端 ↗</button><span class="small">在电脑上登录同一飞书账号，按指引完成声音接入准备。</span></div>
+            <p class="small">完成以上两项后显示「开启会参谋」。</p>
+            <button data-go="fc-ready">刷新准备状态</button>
+          </div>
+        </article>
+        <p class="caption">已有配置直接复用。网页保存、客户端连接后，由服务端更新卡片；更新未及时显示时可手动刷新。</p>
+      </div>
+      <svg class="arrow" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3"><path class="across" d="M1 9H29 M23 3L29 9 23 15"/><path class="down" d="M12 1V26 M6 20L12 26 18 20"/></svg>
+      <div class="plate">
+        <div class="cue">B2 · 两项完成，同一张准备卡变为</div>
+        <article class="sketch" id="fc-ready" aria-label="会议准备就绪卡片">
+          <div class="top"><span class="avatar">会</span>会参谋 · 项目例会</div>
+          <div class="content">
+            <h3>准备好了</h3>
+            <div class="rows"><span>✓ 飞书已连接</span><span>✓ Jira 已连接</span><span>✓ 桌面客户端已就绪</span></div>
+            <div class="rule"></div>
+            <p>开启后，将通过桌面客户端接入本场会议声音，把建议发给你。</p>
+            <button class="main full" data-go="fc-starting">开启会参谋</button>
+            <div class="buttons"><button data-go="fc-meetings">换一场会议</button></div>
+          </div>
+        </article>
+        <p class="caption">普通老用户通常直接到这一步。配置完成本身不会自动开启会议。</p>
+      </div>
+      <svg class="arrow" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3"><path class="across" d="M1 9H29 M23 3L29 9 23 15"/><path class="down" d="M12 1V26 M6 20L12 26 18 20"/></svg>
+      <div class="plate">
+        <div class="cue">B3 · 点击开启后 → 收到声音才进入 D1</div>
+        <article class="sketch" id="fc-starting" aria-label="正在连接会议卡片">
+          <div class="top"><span class="avatar">会</span>会参谋 · 项目例会</div>
+          <div class="content">
+            <h3>正在连接会议…</h3>
+            <div class="rows"><span>✓ 开启请求已接收</span><span>✓ 桌面客户端已连接</span><span>○ 等待会议声音接入</span></div>
+            <p>请在电脑上加入本场飞书会议。</p>
+            <div class="buttons"><button data-go="fc-disconnected">连接帮助</button><button data-go="fc-stop">取消开启</button></div>
+          </div>
+        </article>
+        <p class="caption">收到声音后自动变为「正在听会」。超时则改成具体问题和修复按钮，避免一直转圈。</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-label"><h2>订阅路径 · 申请人和负责人各自收到卡片</h2><span class="small">全程无需 Jira、NSDP token，也无需桌面客户端</span></div>
+    <div class="route">
+      <div class="plate">
+        <div class="cue">C1 · 申请人私聊；也可从分享入口直达</div>
+        <article class="sketch" id="fc-subscribe" aria-label="申请订阅确认卡片">
+          <div class="top"><span class="avatar">会</span>会参谋 · 需求评审</div>
+          <div class="content">
+            <h3>接收这场会议的建议</h3>
+            <div class="rows"><span>负责人：李明（示例）</span><span>会参谋：正在工作</span></div>
+            <p>负责人同意后，新建议将发到你的飞书私聊。</p>
+            <p class="small">不补发历史内容；你可以随时取消订阅。</p>
+            <button class="main full" data-go="fc-waiting">向负责人申请订阅</button>
+            <button data-go="fc-meetings">选择其他会议</button>
+          </div>
+        </article>
+        <p class="caption">分享链接只负责定位会议，不代表获准订阅。未授权飞书时先经过 A2，再回到本卡。</p>
+      </div>
+      <svg class="arrow" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3"><path class="across" d="M1 9H29 M23 3L29 9 23 15"/><path class="down" d="M12 1V26 M6 20L12 26 18 20"/></svg>
+      <div class="plate">
+        <div class="cue">C2 · 申请人原卡片更新</div>
+        <article class="sketch" id="fc-waiting" aria-label="等待审批卡片">
+          <div class="top"><span class="avatar">会</span>会参谋 · 需求评审</div>
+          <div class="content">
+            <h3>申请已送达，等待同意</h3>
+            <p>负责人：李明</p>
+            <p>审批结果会在这里更新，并另行通知你。</p>
+            <p class="small">审批截止时间在实际申请中显示，到期未处理则申请失效。</p>
+            <button data-go="fc-subscribe">撤回申请</button>
+          </div>
+        </article>
+        <p class="caption">重复点击返回这条申请的现状。撤回后明确显示「已撤回」，不会再收到本次申请的授权。</p>
+      </div>
+      <svg class="arrow" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3"><path class="across" d="M1 9H29 M23 3L29 9 23 15"/><path class="down" d="M12 1V26 M6 20L12 26 18 20"/></svg>
+      <div class="plate">
+        <div class="cue">C3 · 同时发给负责人，位于另一段私聊</div>
+        <article class="sketch" id="fc-approval" aria-label="负责人审批卡片">
+          <div class="top"><span class="avatar">会</span>会参谋 · 订阅申请</div>
+          <div class="content">
+            <h3>王芳想订阅「需求评审」</h3>
+            <p>申请人：王芳 · 产品团队（示例）</p>
+            <p>同意后，对方将接收本场会议之后的新建议。</p>
+            <div class="buttons"><button class="main" data-go="fc-approved">同意订阅</button><button data-go="fc-denied">拒绝</button></div>
+          </div>
+        </article>
+        <p class="caption">处理后本卡显示最终结果并收起操作按钮；申请撤回、过期或会议结束后，旧按钮不能复活申请。</p>
+      </div>
+    </div>
+    <div class="branch">负责人处理后的分支 ↓</div>
+    <div class="parallel">
+      <div class="plate">
+        <div class="cue">C4 · 同意 → 申请人原卡片更新</div>
+        <article class="sketch" id="fc-approved" aria-label="订阅成功卡片">
+          <div class="top"><span class="avatar">会</span>会参谋 · 需求评审</div>
+          <div class="content"><h3>已订阅，等下一条建议</h3><p>新建议将直接发到本段私聊。</p><p class="small">还没有新建议时，无需额外操作。</p><div class="buttons"><button data-go="fc-home">查看当前状态</button><button data-go="fc-unsubscribed">取消订阅</button></div></div>
+        </article>
+        <p class="caption" id="fc-unsubscribed">取消后本卡变为「订阅已取消」，停止接收后续建议；再次申请需重新审批。</p>
+      </div>
+      <div class="plate">
+        <div class="cue">C5 · 拒绝 / 超时 → 分别明确告知</div>
+        <article class="sketch" id="fc-denied" aria-label="订阅未获批准卡片">
+          <div class="top"><span class="avatar">会</span>会参谋 · 需求评审</div>
+          <div class="content"><h3>本次申请未获同意</h3><p>你尚未订阅这场会议。可以联系负责人了解情况。</p><button data-go="fc-meetings">选择其他会议</button><div class="rule"></div><p class="small">超时则显示「申请已过期」，会议仍在服务时提供「重新申请」。</p></div>
+        </article>
+      </div>
+      <div class="plate">
+        <div class="cue">C0 · 入口分支：负责人尚未开启</div>
+        <article class="sketch" id="fc-not-started" aria-label="会议尚未开启卡片">
+          <div class="top"><span class="avatar">会</span>会参谋 · 需求评审</div>
+          <div class="content"><h3>这场会议尚未开启会参谋</h3><p>请先联系负责人开启，再回来申请订阅。</p><div class="buttons"><button class="main" data-go="fc-subscribe">刷新会议状态</button><button data-go="fc-meetings">选择其他会议</button></div></div>
+        </article>
+        <p class="caption">本场会议已结束、当前没有权限等情况，也在这里直说原因并给可用出口。</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-label"><h2>会中与收尾 · 更新本场状态卡，关键变化另发通知</h2><span class="small">负责人和订阅者分别收到自己的卡片</span></div>
+    <div class="route">
+      <div class="plate">
+        <div class="cue">D1 · 开启路径 B3 收到会议声音后</div>
+        <article class="sketch" id="fc-running" aria-label="会议正在工作卡片">
+          <div class="top"><span class="avatar">会</span>会参谋 · 项目例会</div>
+          <div class="content"><h3>正在听会</h3><div class="rows"><span>✓ 会议声音已接入</span><span>✓ 建议发送到你的飞书私聊</span></div><div class="rule"></div><p>订阅者：2 人 · 待审批：1 人（示例）</p><div class="buttons"><button data-go="fc-approval">管理订阅</button><button data-go="fc-invite">获取订阅邀请</button><button data-go="fc-stop">停止会参谋</button></div></div>
+        </article>
+        <p class="caption">建议独立发送。「获取订阅邀请」让 Bot 新发 G3，由负责人通过消息菜单手动转发，不直接唤起分享面板。</p>
+      </div>
+      <svg class="arrow" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3"><path class="across" d="M1 9H29 M23 3L29 9 23 15"/><path class="down" d="M12 1V26 M6 20L12 26 18 20"/></svg>
+      <div class="plate">
+        <div class="cue">D2 · 按钮触发飞书原生确认弹窗</div>
+        <article class="sketch dialog" id="fc-stop" aria-label="飞书原生停止确认弹窗">
+          <div class="top">飞书 · 操作确认</div>
+          <div class="content"><h3>停止本场会参谋？</h3><p>将停止接入声音和生成新建议。飞书会议继续。</p><div class="buttons"><button data-go="fc-running">取消</button><button class="main" data-go="fc-ended">确认</button></div></div>
+        </article>
+        <p class="caption">确认后先显示「正在停止」，收尾完成再显示已结束；按钮连续点击只执行一次。</p>
+      </div>
+      <svg class="arrow" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3"><path class="across" d="M1 9H29 M23 3L29 9 23 15"/><path class="down" d="M12 1V26 M6 20L12 26 18 20"/></svg>
+      <div class="plate">
+        <div class="cue">D3 · 主动停止 / 自然结束后</div>
+        <article class="sketch" id="fc-ended" aria-label="会议服务结束卡片">
+          <div class="top"><span class="avatar">会</span>会参谋 · 项目例会</div>
+          <div class="content"><h3>本场会参谋已结束</h3><p>结束原因：负责人已停止。</p><p>收尾已完成，不再发送本场的新建议。</p><button class="main" data-go="fc-home">获取最新状态卡</button></div>
+        </article>
+        <p class="caption">订阅者也收到结束通知，订阅退出进行中列表。被撤销时则明确显示「负责人已撤销你的订阅」。</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-label"><h2>恢复与设置 · 问题发生在哪，就给哪一步的出口</h2><span class="small">配置按需补齐，恢复后回到原会议</span></div>
+    <div class="parallel">
+      <div class="plate">
+        <div class="cue">E1 · 飞书授权失效</div>
+        <article class="sketch" id="fc-reauth" aria-label="重新授权卡片">
+          <div class="top"><span class="avatar">会</span>会参谋 · 连接提醒</div>
+          <div class="content"><h3>飞书需要重新连接</h3><p>暂时无法读取会议列表。你的其他配置仍然保留。</p><button class="main full" data-go="fc-auth">重新授权飞书 ↗</button><button data-go="fc-home">查看使用入口</button></div>
+        </article>
+        <p class="caption">链接过期时显示「获取新链接」；暂时生成不了链接时显示故障和重试，不能把用户困在「检查并继续」。</p>
+      </div>
+      <div class="plate">
+        <div class="cue">E2 · 会中声音连接中断</div>
+        <article class="sketch" id="fc-disconnected" aria-label="声音中断恢复卡片">
+          <div class="top"><span class="avatar">会</span>会参谋 · 项目例会</div>
+          <div class="content"><h3>暂时听不到会议声音</h3><p>桌面客户端已断开，新建议暂时无法生成。</p><p>请在电脑上重新打开客户端，并确认仍在本场飞书会议。</p><div class="buttons"><button class="main" data-go="fc-ready">打开客户端指引 ↗</button><button data-go="fc-stop">停止会参谋</button></div></div>
+        </article>
+        <p class="caption">自动恢复后回到 D1，并通知「已恢复听会」。Jira 失效只标记工单能力受限，单独给重新连接入口。</p>
+      </div>
+      <div class="plate">
+        <div class="cue">E3 · 从新获取的导航卡进入</div>
+        <article class="sketch" id="fc-settings" aria-label="连接与设置卡片">
+          <div class="top"><span class="avatar">会</span>会参谋 · 连接与设置</div>
+          <div class="content"><h3>我的连接</h3><div class="rows"><div class="row"><span>飞书</span><span>已连接</span></div><div class="row"><span>Jira</span><span>未连接</span></div><button data-go="fc-jira">连接 / 更新 Jira ↗</button></div><div class="rule"></div><div class="rows"><div class="row"><span>NSDP · 可选</span><span>未连接</span></div><p class="small">需要版本计划数据时再连接。不影响开启或订阅会议。</p><button data-go="fc-nsdp">连接 NSDP ↗</button></div></div>
+        </article>
+        <p class="caption" id="fc-nsdp">NSDP 使用与 Jira 相同的安全网页提交方式。订阅用户不会被要求填写这些 token。</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-label"><h2>卡片之外 · token 在专用网页提交，完成后回到原卡片</h2></div>
+    <div class="pair">
+      <div class="plate">
+        <div class="cue">F1 · 点击「连接 Jira」后打开的安全网页</div>
+        <article class="sketch browser" id="fc-jira" aria-label="Jira 安全网页示意">
+          <div class="top">网页 · 会参谋 / 连接 Jira</div>
+          <div class="content"><h3>连接你的 Jira</h3><p>读取你有权限访问的工单，为会议提供上下文。</p><label>Jira Personal Access Token<input readonly type="password" placeholder="在专用网页粘贴 token" aria-label="token 输入框示意，不接收实际凭据"></label><span class="small">如何获取 token · 所需权限说明</span><button class="main" data-go="fc-ready">验证并保存</button><p class="small">验证成功：已连接。凭据不会在聊天中发送或回显。</p><button data-go="fc-prepare">返回飞书，继续准备</button></div>
+        </article>
+        <p class="caption">保存成功由服务端更新原卡；用户点击「返回飞书」回到 Bot。验证失败留在本页说明原因；卡片另有刷新入口。</p>
+      </div>
+      <svg class="arrow" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3"><path class="across" d="M1 9H37 M31 3L37 9 31 15"/><path class="down" d="M12 1V26 M6 20L12 26 18 20"/></svg>
+      <div class="plate">
+        <div class="cue">F2 · 异常分支：打开的页面链接已过期</div>
+        <article class="sketch browser" id="fc-link-expired" aria-label="过期链接页面示意">
+          <div class="top">网页 · 会参谋</div>
+          <div class="content"><h3>这个链接已过期</h3><p>你已完成的配置没有丢失。</p><p>返回飞书，在准备卡上重新获取链接。找不到卡片时发送「开始」。</p><button class="main" data-go="fc-refresh-link">返回飞书 ↗</button></div>
+        </article>
+        <article class="sketch" id="fc-refresh-link" aria-label="获取新链接卡片" style="margin-top:14px">
+          <div class="top"><span class="avatar">会</span>会参谋 · 项目例会</div><div class="content"><h3>继续连接 Jira</h3><p>上一条链接已失效，请重新获取。</p><button class="main" data-go="fc-jira">获取新链接</button></div>
+        </article>
+      </div>
+    </div>
+  </div>
+  <div class="section">
+    <div class="section-label"><h2>补齐真实出口 · 网页返回、继续操作、手动分享</h2><span class="small">三个不同界面，不把网页行为画成卡片原生能力</span></div>
+    <div class="parallel">
+      <div class="plate">
+        <div class="cue">G1 · A2 授权成功后显示的网页</div>
+        <article class="sketch browser" id="fc-auth-complete" aria-label="授权成功网页">
+          <div class="top">网页 · 授权结果</div>
+          <div class="content"><h3>飞书已连接</h3><p>返回飞书后，继续选择会议。</p><button class="main" data-go="fc-continue">返回飞书 ↗</button><p class="small">未能打开？请手动返回与会参谋的私聊。</p></div>
+        </article>
+        <p class="caption">通过飞书 AppLink 打开 Bot 会话；不保证定位旧消息。网页自身不承担会议开启操作。</p>
+      </div>
+      <div class="plate">
+        <div class="cue">G2 · Bot 更新原授权卡，或发送新卡</div>
+        <article class="sketch" id="fc-continue" aria-label="授权后继续操作卡片">
+          <div class="top"><span class="avatar">会</span>会参谋 · 使用准备</div>
+          <div class="content"><h3>飞书已连接，可以继续</h3><p>你刚才选择了「为我的会议开启会参谋」。</p><button class="main" data-go="fc-meetings">继续选择会议</button><button data-go="fc-home">重新选择操作</button></div>
+        </article>
+        <p class="caption">已有具体会议时，按钮显示「继续准备：项目例会」。原卡过期或更新失败则发送新卡，避免阻断流程。</p>
+      </div>
+      <div class="plate">
+        <div class="cue">G3 · D1 点击「获取订阅邀请」后新发</div>
+        <article class="sketch" id="fc-invite" aria-label="可转发订阅邀请卡片">
+          <div class="top"><span class="avatar">会</span>会参谋 · 订阅邀请</div>
+          <div class="content"><h3>邀请订阅「项目例会」</h3><p>通过下方入口申请订阅，负责人同意后接收新建议。</p><button class="main" data-go="fc-subscribe">打开订阅入口 ↗</button><p class="small">请通过这条消息的菜单转发给参会者。</p></div>
+        </article>
+        <p class="caption">按钮只打开会议专属入口链接；后续识别申请人、进入本人 Bot 流程。转发不共享负责人权限或审批按钮。</p>
+      </div>
+    </div>
+  </div>
+  <p class="endnote">平台边界：JSON 2.0 卡片发送后 14 天内可交互和更新；超过后发送「开始」获取新卡，业务状态仍保留。有效期内的旧卡操作也要校验最新状态。边框、字号与按钮外观由飞书原生组件呈现；图中仅为布局简笔示意。箭头与点击定位只用于阅读本图，不代表飞书能滚动定位任意旧卡。姓名、会议和人数均为示例。</p>
+  <div class="announcer" aria-live="polite" id="fc-announcer"></div>
+  <script>
+    (() => {
+      const root = document.getElementById('feishu-card-delivery');
+      const announcer = root.querySelector('#fc-announcer');
+      function focusCard(id, persist) {
+        const target = root.querySelector('#' + id);
+        if (!target) return;
+        root.querySelectorAll('.is-current').forEach(el => el.classList.remove('is-current'));
+        const card = target.classList.contains('sketch') ? target : target.closest('.plate')?.querySelector('.sketch');
+        if (card) card.classList.add('is-current');
+        if (persist) {
+          target.scrollIntoView({ block:'nearest', behavior:'instant' });
+          announcer.textContent = card?.getAttribute('aria-label') || target.textContent;
+          if (window.openai?.setWidgetState) window.openai.setWidgetState({ modelContent:{ selectedCard:id }, privateContent:null }).catch(() => {});
+        }
+      }
+      root.addEventListener('click', e => {
+        const button = e.target.closest('button[data-go]');
+        if (button && root.contains(button)) focusCard(button.dataset.go, true);
+      });
+      const saved = window.openai?.widgetState?.modelContent?.selectedCard;
+      if (typeof saved === 'string' && /^fc-[a-z-]+$/.test(saved)) focusCard(saved, false);
+      window.addEventListener('openai:set_globals', event => {
+        const id = event.detail?.globals?.widgetState?.modelContent?.selectedCard;
+        if (typeof id === 'string' && /^fc-[a-z-]+$/.test(id)) focusCard(id, false);
+      });
+    })();
+  </script>
+</div>
