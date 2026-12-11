@@ -1,5 +1,7 @@
 # 待办
 
+- [ ] **T55 · STT 最大会话数改为 env 参数**（2026-12-11）：`stt-server` 的 `--max-sessions` 此前硬编码默认 8，启动脚本未暴露。新增 `STT_MAX_SESSIONS` 环境变量，`prod-run.sh` / `local-up.sh` 以 `${STT_MAX_SESSIONS:-8}` 传入 `--max-sessions`，并在 `prod.env.example` / `local.env.example` 中作为可选参数说明。
+
 - [ ] **T54 · LLM-Gateway worker 存储异常韧性（Uncle Bob review A1）**（2026-12-10 立项，方案待实施）：`ExecutionScheduler._worker` 无异常边界，一次 `next_queued()`/`finish()` 存储异常即永久损失一个 worker，`/healthz` 仍固定返回 ok。修复：存储层保留“可恢复（`sqlite3.OperationalError`）vs 致命”错误区分并归一裸异常；worker 循环对可恢复错误有界退避重试、致命错误停活；`finish` 收口为带重试 helper，落库失败保留 `running` 交 lease 超时回收；新增 `/readyz` 反映 worker 存活，`/healthz` 保持 liveness。测试需覆盖“注入一次故障后后续正常任务仍完成”。问题描述与方案见 [LLM_GATEWAY_WORKER_RESILIENCE.md](docs/plans/LLM_GATEWAY_WORKER_RESILIENCE.md)。
 
 - [x] **T53.3 · FAQ macOS 更新失败文案调整**（2026-12-10 完成）：删除「不是客户端 bug」的断言，改为「通常与 App Translocation 有关」「可以尝试…」；仍不成功时提示联系王鹏（pengw.wang）。仅文案。

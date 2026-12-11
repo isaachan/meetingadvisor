@@ -78,7 +78,8 @@ start auth    8381 env AUTH_FEISHU_APP_ID="$AUTH_FEISHU_APP_ID" \
     --admin-callback-url "http://127.0.0.1:8390/oauth/callback"
 
 start stt     8393 "$VENV/bin/stt-server" serve --host 0.0.0.0 --port 8392 \
-  --health-port 8393 --auth none --model-dir "$STT_MODEL_DIR"
+  --health-port 8393 --auth none --model-dir "$STT_MODEL_DIR" \
+  --max-sessions "${STT_MAX_SESSIONS:-8}"
 
 start gateway 8377 "$VENV/bin/llm-gateway" serve --host 127.0.0.1 --port 8377 \
   --database "$DATA/gateway.sqlite3" --noam-bin "$NOAM_BIN"

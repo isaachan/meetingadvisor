@@ -15,7 +15,7 @@ case "$1" in
     exec "$VENV/bin/auth" serve --host 127.0.0.1 --port 8381 --data-dir "$DATA/auth" --base-url "$PUBLIC_BASE_URL" --admin-callback-url "${PUBLIC_BASE_URL%/}/oauth/admin/callback" ;;
   stt-server)
     exec >>"$DATA/logs/stt.log" 2>&1
-    exec "$VENV/bin/stt-server" serve --host 127.0.0.1 --port 8392 --health-port 8393 --auth none --model-dir "$STT_MODEL_DIR" ;;
+    exec "$VENV/bin/stt-server" serve --host 127.0.0.1 --port 8392 --health-port 8393 --auth none --model-dir "$STT_MODEL_DIR" --max-sessions "${STT_MAX_SESSIONS:-8}" ;;
   llm-gateway)
     exec >>"$DATA/logs/gateway.log" 2>&1
     args=(--opencode-executable "$OPENCODE_BIN" --noam-bin "$NOAM_BIN" --database "$DATA/gateway/tasks.sqlite3")
