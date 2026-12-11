@@ -1,5 +1,7 @@
 # Auth 服务契约（OAuth 凭据托管）
 
+> **v1.13（2026-12-11，T57 删除旧一次性提交页）**：删除 `POST /token-submissions/start`、`GET/POST /nsdp/submit`、`GET/POST /jira/submit` 及对应页面。`/credentials/manage` 成为唯一提交入口，主动更新与缺凭据/401 的被动补交都走它。保留 §8/§9 的内部读取与失效接口及存储格式；§10 的“与一次性通道并存”作废。详见 §10。
+>
 > **v1.12（2026-12-08，T42 凭据管理页面）**：新增 `POST /credentials/manage/start` 与 HTTPS 面 `GET/POST /credentials/manage`，把 NSDP token 与 Jira PAT 的更新合并到一张短时页面。manage state 复用 §2.1 state 表但**不核销**（TTL 10 分钟内可分别提交两项、可重复覆盖），token 仍不落 IM、不回显。被动补交的一次性 `/nsdp/submit`、`/jira/submit` 保持不变。详见 §10。
 >
 > **v1.11（2026-12-08）**：NSDP token 改为可选，入会只检查飞书 OAuth 和 Jira PAT。NSDP 读取接口及 404 `not_authorized` 响应不变；gateway 将未提交与上游查询 401 区分，仅后者触发 NSDP 重新授权通知。本条取代 v1.4／v1.5 中与此不同的描述。
@@ -156,39 +158,34 @@
 
 API v1（v1.1 见 §8；v1.2 变更：§2.1 discovery 变体、§2.3 `/authorize/status`、§4.1 采纳语义与 user_info 摘要落存；v1.3 变更：§2.4 `GET /users/{open_id}/profile`、§4.1 第 7 步档案持久化、§5 profiles 目录；v1.4/v1.5 见文首变更记录；v1.6 变更：§1 scopes 拆分 BASE/请求集合并新增用户版 `vc:meeting.meetingevent:read`，存量凭据不受影响；**v1.7 变更：身份摘要新增 `user_id` 字段（§2.3/§2.4/§4.1/§5），存量档案缺 `user_id` 时惰性补档**）。不兼容变更递增版本号，并同步 auth/advisor 两侧实现、测试与 `integrations/` 用例。
 
-## 8. NSDP token 提交通道（v1.1）
+## 8. NSDP token 通道（v1.1，v1.13 起提交统一走 §10）
 
-会话负责人的可选个人 NSDP token，仅用于版本计划查询：长期有效、无过期时间可判、无刷新语义。未提交时跳过查询，不触发提醒；失效只能在工具使用时由 401 发现，不自动删除，通知负责人重新提交以覆盖旧 token。订阅者不使用此通道。
+会话负责人的可选个人 NSDP token，仅用于版本计划查询：长期有效、无过期时间可判、无刷新语义。未提交时跳过查询，不触发提醒；失效只能在工具使用时由 401 发现，不自动删除，通知负责人重新打开 §10 凭据管理页以覆盖旧 token。订阅者不使用此通道。
 
 ### 8.1 内部 API（advisor 与受控 NSDP 查询工具）
 
-- `POST /token-submissions/start` `{"open_id": "ou_A", "provider": "nsdp"}` → 200 `{"submit_url": "https://<域名>/nsdp/submit?state=…", "state": "rnd-…", "expires_at": …}`。state 复用 §2.1 的 state 表语义（随机、一次性、TTL 10 min、绑定 open_id；intent=`nsdp:token` 与飞书 OAuth state 区分）。
 - `GET /credentials/{open_id}/token?provider=nsdp` → 200 `{"token": "…", "updated_at": …}`；无记录 → 404 `not_authorized`。
 - `POST /credentials/{open_id}/invalidate` `{"provider": "nsdp"}` → 200 `{"ok": true}`（幂等；advisor 观察到 NSDP 401 后调用）。
 
-### 8.2 HTTPS 面（浏览器表单，与 OAuth 回调同面同约束）
+提交入口统一为 §10 的 `GET/POST /credentials/manage`；不再提供一次性表单或 `POST /token-submissions/start`。
 
-- `GET /nsdp/submit?state=…`：校验 state（存在、未用、未过期、intent 匹配；**不核销**，刷新页面可用）→ 极简表单页（`type=password`、`autocomplete=off`、无第三方资源）。
-- `POST /nsdp/submit?state=…`（`application/x-www-form-urlencoded`，单字段 `token`）：**核销 state（一次性）** → 格式校验（可打印、8..512 字符；**不验活**——保持 auth 只做凭据不出网，错误 token 由使用时 401 暴露）→ 按 open_id 存储 → 成功页（"回到飞书重发刚才的指令"，不回显 token）。任何失败 → 显式失败页，不重放。
-- 重复提交同一 state → 400 失败页；已保存的旧 token 不被覆盖。
-
-### 8.3 存储与红线
+### 8.2 存储与红线
 
 - `<auth 数据目录>/credentials/nsdp/<open_id>.json`（0700/0600、原子写、`O_NOFOLLOW`，同 §5 纪律）：`{version:1, provider:"nsdp", open_id, token, updated_at}`。
 - 红线：NSDP token 绝不进入 IM 文本（链接里只有 state）、不下发 laptop、不出现在任何 HTML 页面（含错误页）；由受控查询工具经内部 API 按需读取，用后不留存；提交时不验活、不回显。
 
-## 9. Jira PAT 扩展（v1.5，2026-11-14）
+## 9. Jira PAT 扩展（v1.5，v1.13 起提交统一走 §10）
 
-`POST /token-submissions/start` 支持 `provider: "jira"`，返回绑定组织者的一次性 `/jira/submit?state=…` HTTPS 表单链接（10 分钟有效）。GET 验证但不核销 state；POST 核销 state 并保存表单 `token`，校验同 NSDP（8..512 个可打印非空白 ASCII 字符），不验活、不回显。Jira 与 NSDP 的 state intent、凭据记录分别隔离；凭据保存在 `credentials/jira/<open_id>.json`，权限及原子写纪律同 §8。
+Jira PAT 与 NSDP 共用 §10 的合并页提交，state intent 与凭据记录分别隔离；凭据保存在 `credentials/jira/<open_id>.json`，权限及原子写纪律同 §8。
 
-内部接口 `GET /credentials/{open_id}/token?provider=jira` 返回 `{token,updated_at}` 或 404；`POST /credentials/{open_id}/invalidate` 接受 `{"provider":"jira"}`。工具查询缺失或 Jira 返回 401 时通知组织者重新提交，重新提交覆盖旧 PAT；403 视为访问受限，不清理凭据。按需授权，不阻塞会议。生产部署须通过 TLS 反代暴露 `/jira/submit`，不得暴露内部凭据 API。
+内部接口 `GET /credentials/{open_id}/token?provider=jira` 返回 `{token,updated_at}` 或 404；`POST /credentials/{open_id}/invalidate` 接受 `{"provider":"jira"}`。工具查询缺失或 Jira 返回 401 时通知组织者重新打开 §10 凭据管理页，重新提交覆盖旧 PAT；403 视为访问受限，不清理凭据。按需授权，不阻塞会议。生产部署须通过 TLS 反代暴露 `/credentials/manage`，不得暴露内部凭据 API。
 
-## 10. 凭据管理页面（v1.12，T42）
+## 10. 凭据管理页面（v1.12，T42；v1.13 起为唯一提交入口）
 
-主动更新入口：用户在 Bot 常驻导航「凭据管理」或自然语言触发，advisor 经 auth 签发短时链接，打开一张同时管理 NSDP token 与 Jira PAT 的页面。
+统一提交入口：主动更新（用户在 Bot 常驻导航「凭据管理」或自然语言触发）与被动补交（入会缺凭据、会中查询 401）都由 advisor 经 auth 签发短时链接，打开一张同时管理 NSDP token 与 Jira PAT 的页面。
 
 - `POST /credentials/manage/start` `{"open_id": "ou_A"}` → 200 `{"manage_url": "https://<域名>/credentials/manage?state=…", "state": "rnd-…", "expires_at": …}`。state 复用 §2.1 state 表（随机、TTL 10 min、绑定 open_id，intent=`credentials:manage`）。
 - `GET /credentials/manage?state=…&saved=`：校验 state（存在、未过期、intent 匹配；**不核销**）→ 合并表单页。页面含两项：NSDP token 与 Jira PAT，各自带 token 申请链接（NSDP `https://nsdp.nioint.com/nsdp/access-tokens/`、Jira PAT 页面）与 `type=password`、`autocomplete=off` 输入框。
 - `POST /credentials/manage?state=…`（`application/x-www-form-urlencoded`，字段 `provider`=`nsdp|jira`、`token`）：**不核销 state** → 格式校验同 §8/§9（8..512 可打印非空白 ASCII、不验活）→ 按 open_id 覆盖对应凭据 → 303 重定向回 `GET ...?state=…&saved=<provider>`（PRG，避免刷新重复提交）。
 - 无效/过期 state 或错误的 provider/token → 失败页或带错误提示的页面；token 永不回显、不写日志。manage state 在 TTL 内是短时 bearer 能力，只发送给发起人私聊，仅能覆盖其自身凭据，不读取已有 token。
-- 与 §8/§9 的一次性提交通道并存：后者仍用于缺凭据/401 时的被动补交。生产部署须通过 TLS 反代暴露 `/credentials/manage`，不得暴露内部凭据 API。
+- 合并页是唯一的提交入口：主动更新与缺凭据/401 时的被动补交都走它。生产部署须通过 TLS 反代暴露 `/credentials/manage`，不得暴露内部凭据 API。

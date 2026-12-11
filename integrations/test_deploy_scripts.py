@@ -36,6 +36,10 @@ class DeployScriptTests(unittest.TestCase):
                       rendered)
         self.assertIn('location = /oauth/admin/callback { '
                       'proxy_pass http://127.0.0.1:8390/oauth/callback; }', rendered)
+        self.assertIn('location = /credentials/manage { proxy_pass http://127.0.0.1:8381; }',
+                      rendered)
+        self.assertNotIn('/nsdp/submit', rendered)
+        self.assertNotIn('/jira/submit', rendered)
         self.assertNotIn('location /admin/', rendered)
         self.assertNotIn('/prompt-studio', rendered)
 

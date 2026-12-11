@@ -62,8 +62,6 @@ server {
     }
     location = /oauth/callback { proxy_pass http://127.0.0.1:8381; }
     location = /oauth/admin/callback { proxy_pass http://127.0.0.1:8390/oauth/callback; }
-    location = /nsdp/submit { proxy_pass http://127.0.0.1:8381; }
-    location = /jira/submit { proxy_pass http://127.0.0.1:8381; }
     location = /credentials/manage { proxy_pass http://127.0.0.1:8381; }
     location /gui/ { proxy_pass http://127.0.0.1:8380; }
     location = /logs { return 301 /logs/; }

@@ -2,6 +2,8 @@
 
 # Advisor 内部 API 契约（bot ↔ advisor）
 
+> **v2.19（2026-12-11，T57）**：`authorization_required` 的凭据项不再返回一次性 `submit_url`，改为 `manage_url`（合并凭据管理页，10 分钟内有效、可重复提交）。入会缺 Jira 由 advisor 签发 manage 链接；会中 NSDP/Jira 401 的重新授权 DM 也改用同一页面。见 [CONTRACT_AUTH v1.13 §10](CONTRACT_AUTH.md)。
+
 > **v2.18（2026-12-11）**：解析主日历改为按 `type=primary && role=owner` 且未删除选择调用者自己的主日历，并分页读取日历列表（`page_size=1000`，按 `has_more`/`page_token` 翻页，设页数上限），不受日历总数与排序影响。新增错误码 `calendar_not_found`：未找到调用者自己的主日历（确定性账号状态，不触发即时会议 VC 兜底）。见 [INCIDENT_2026-12-10](../plans/INCIDENT_2026-12-10_calendar-primary-not-on-first-page.md)。
 
 > **v2.17（2026-12-08）**：普通和 Supervisor 入会（新建或复用）只检查飞书 OAuth 和 Jira PAT。NSDP token 可选，缺失不进入 `missing_credentials`；会中缺少 NSDP token 不触发授权通知，已有凭据被 NSDP 拒绝（401）时仍按原规则通知。本条更新下文 v1.6／v2.10 的入会规则。
@@ -52,7 +54,7 @@
 | `bad_message` | 字段非法/缺失 | 回用户"指令格式有误" |
 | `operation_conflict`（v2.15） | 同一 `X-Idempotency-Key` 被复用于不同请求（接口/路径参数/请求体不一致）；属客户端 bug，正常重试不会触发 | 不应出现在用户可见路径；按内部错误提示稍后重试 |
 | `not_found` | 会话/订阅请求不存在；或订阅目标会议未命中 | 回用户"未找到该会议或会议已结束" |
-| `authorization_required` | 组织者凭据缺失/失效。飞书变体附 `authorize_url`；NSDP 变体（v1.1）附 `provider:"nsdp"` + `submit_url`（一次性提交链接，见 CONTRACT_AUTH §8）。即时会议兜底时若旧 token 缺 VC scope，intent 为 `instant:<会议号>` | 把授权链接/提交链接转发给小A（NSDP 变体用 NSDP 话术） |
+| `authorization_required` | 组织者凭据缺失/失效。飞书变体附 `authorize_url`；凭据变体（jira/nsdp）附 `provider` + `manage_url`（合并凭据管理页，见 CONTRACT_AUTH §10）。即时会议兜底时若旧 token 缺 VC scope，intent 为 `instant:<会议号>` | 把授权链接/凭据管理链接转发给小A |
 | `meeting_not_found` | 日历中无此会议，或该会议号无可解析场次（循环系列已结束/该场被删除）；即时会议兜底也未找到调用者正在参加的同号 VC 会议 | 告知原因，并提示即时会议需先进入会议再发送「入会 会议号」 |
 | `calendar_not_found`（v2.18） | 未找到调用者自己的主日历（日历列表无 `type=primary && role=owner` 且未删除的条目） | 告知无法读取会议列表，请确认飞书日历可正常打开后重试 |
 | `not_organizer` | 正常模式下调用者非日历组织者／即时会议主持人 | 告知原因 |
@@ -79,7 +81,7 @@
 
 ## 2. `POST /sessions` —— 入会（S1）
 
-必需凭据缺失返回 409 `authorization_required`，`error.missing_credentials` 按 `feishu`、`jira` 顺序列出缺失项；飞书项含 `authorize_url`，Jira 项含 `submit_url`。兼容旧客户端，首项同时复制到 `error` 顶层。链接仅发会话负责人，不含 token；提交链接一次性且有效期 10 分钟。检查先于新建或复用会话，Supervisor 入会同样适用。NSDP 不参与入会检查；NSDP/Jira 提交本身不验活，失效在实际查询时报告。
+必需凭据缺失返回 409 `authorization_required`，`error.missing_credentials` 按 `feishu`、`jira` 顺序列出缺失项；飞书项含 `authorize_url`，Jira 项含 `manage_url`（凭据管理页，10 分钟内有效、可重复提交）。兼容旧客户端，首项同时复制到 `error` 顶层。链接仅发会话负责人，不含 token。检查先于新建或复用会话，Supervisor 入会同样适用。NSDP 不参与入会检查；NSDP/Jira 提交本身不验活，失效在实际查询时报告。
 
 ```json
 {"owner_open_id": "ou_A", "meeting_ref": {"no": "123456789", "password": ""},
