@@ -930,6 +930,18 @@ class SubscriptionApiTests(ApiBase):
         self.assertGreater(again['request_no'], request_row['request_no'])
         self.assertEqual(again['previous']['state'], 'owner_revoked')
 
+    def test_subscriptions_listing_excludes_ended_session(self):
+        session = self.created()
+        _, request_row = self.subscribe(session)
+        self.post(f"/subscription-requests/{request_row['request_no']}/decide",
+                  {'owner_open_id': 'ou_A', 'decision': 'approve'}, key='decide-ended')
+        now = self.api.clock()
+        self.store.set_phase(session['session_id'], 'draining', now=now)
+        self.store.set_phase(session['session_id'], 'ended', now=now)
+        status, body = self.get('/subscriptions?subscriber_open_id=ou_B')
+        self.assertEqual(status, 200)
+        self.assertEqual(body['subscriptions'], [])
+
     def test_late_approval_is_rejected_and_frees_claim(self):
         session = self.created()
         now = self.api.clock()

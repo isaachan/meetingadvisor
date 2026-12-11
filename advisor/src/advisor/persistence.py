@@ -824,7 +824,8 @@ class SubscriptionRepository:
                 for row in self.connection.execute(
                     'SELECT s.request_no, s.session_id, s.state, e.meeting_no, e.title '
                     'FROM subscriptions s JOIN sessions e ON e.session_id = s.session_id '
-                    'WHERE s.subscriber_open_id=? ORDER BY s.request_no DESC',
+                    "WHERE s.subscriber_open_id=? AND e.phase<>'ended' "
+                    'ORDER BY s.request_no DESC',
                     (subscriber_open_id,))]
 
     def for_session(self, session_id: str) -> list[dict]:

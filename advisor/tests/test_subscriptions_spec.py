@@ -267,6 +267,37 @@ class StateMachineSpecTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual((rows[0]['meeting_no'], rows[0]['state']), ('123456789', 'approved'))
 
+    def test_subscriptions_for_subscriber_hides_ended_sessions(self):
+        request = self.subscribe()
+        self.store.decide_subscription(request['request_no'], 'ou_A', 'approve', now=self.now)
+        self.store.set_phase(self.sid, 'draining', now=self.now)
+        self.store.set_phase(self.sid, 'ended', now=self.now)
+        self.assertEqual(self.store.subscriptions_for_subscriber('ou_B'), [])
+        self.assertEqual(
+            [(row['request_no'], row['state']) for row in self.store.subscriptions_for(self.sid)],
+            [(request['request_no'], 'approved')])
+        self.assertIsNone(self.store.active_claim('ou_B'))
+
+    def test_subscriptions_for_subscriber_hides_force_ended_sessions(self):
+        request = self.subscribe()
+        self.store.decide_subscription(request['request_no'], 'ou_A', 'approve', now=self.now)
+        self.store.set_phase(self.sid, 'draining', now=self.now)
+        self.store.force_end(self.sid, now=self.now)
+        self.assertEqual(self.store.subscriptions_for_subscriber('ou_B'), [])
+        self.assertEqual([row['state'] for row in self.store.subscriptions_for(self.sid)],
+                         ['approved'])
+
+    def test_subscriptions_for_subscriber_keeps_draining_sessions(self):
+        request = self.subscribe()
+        self.store.decide_subscription(request['request_no'], 'ou_A', 'approve', now=self.now)
+        self.store.set_phase(self.sid, 'draining', now=self.now)
+        self.assertEqual(
+            [(row['request_no'], row['state'])
+             for row in self.store.subscriptions_for_subscriber('ou_B')],
+            [(request['request_no'], 'approved')])
+        result = self.store.revoke_subscription(request['request_no'], 'ou_B', now=self.now)
+        self.assertEqual(result['state'], 'subscriber_cancelled')
+
     def test_owner_gates_and_invalid_decisions(self):
         request = self.subscribe()
         with self.assertRaises(StateError):

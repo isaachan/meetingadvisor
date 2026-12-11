@@ -108,6 +108,8 @@
 - 仅 `approved` 收件人 + owner 进 fan-out；集合在每次决策时实时查询；仅前向。
 - 每次状态迁移与 SessionClaim 释放/建立**同事务**。
 - 会话 ended 后订阅行不迁移（历史保留），claim 全部释放。
+- 「现行订阅」= 行状态 `requested`/`approved` **且**所属会话未 `ended`。订阅者的「我的订阅」与 `GET /subscriptions` 只返回现行订阅；会话 `ended` 后历史行保留但不返回。
+- `draining` 会话中的订阅仍算现行：仍列出、仍可退订（止损），但不再接受新申请（T1 对 draining 返回 `not_found`）。
 - 审批通知 IM 由 bot 直发（不承诺可靠投递，沿用 v1）。
 
 ## 4. 会话观测输入（paused/结束联动）

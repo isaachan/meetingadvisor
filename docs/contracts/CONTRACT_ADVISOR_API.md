@@ -2,6 +2,8 @@
 
 # Advisor 内部 API 契约（bot ↔ advisor）
 
+> **v2.20（2026-12-11，T60）**：`GET /subscriptions?subscriber_open_id=...`（§7.0）只返回未结束会话上的订阅。会话 `ended` 后订阅行保留为历史数据但不再返回；`draining` 会话中的订阅仍视为现行（列出且可退订）。见 [INCIDENT_2026-12-11](../plans/INCIDENT_2026-12-11_my-subscriptions-lists-ended-sessions.md)。
+
 > **v2.19（2026-12-11，T57）**：`authorization_required` 的凭据项不再返回一次性 `submit_url`，改为 `manage_url`（合并凭据管理页，10 分钟内有效、可重复提交）。入会缺 Jira 由 advisor 签发 manage 链接；会中 NSDP/Jira 401 的重新授权 DM 也改用同一页面。见 [CONTRACT_AUTH v1.13 §10](CONTRACT_AUTH.md)。
 
 > **v2.18（2026-12-11）**：解析主日历改为按 `type=primary && role=owner` 且未删除选择调用者自己的主日历，并分页读取日历列表（`page_size=1000`，按 `has_more`/`page_token` 翻页，设页数上限），不受日历总数与排序影响。新增错误码 `calendar_not_found`：未找到调用者自己的主日历（确定性账号状态，不触发即时会议 VC 兜底）。见 [INCIDENT_2026-12-10](../plans/INCIDENT_2026-12-10_calendar-primary-not-on-first-page.md)。
@@ -278,6 +280,8 @@ v1 中「revoked 终态再申请 → 409」作废（已定 2026-11-16）；旧 `
 ```
 
 （T1 新增：供 bot 的「取消订阅 [会议号]」指令定位订阅。）
+
+只返回**未结束会话**上的订阅（v2.20）：会话 `ended` 后订阅行保留为历史数据（状态不迁移）但不再出现在本响应；`draining` 会话中的订阅仍返回。`state` 仍可能是 `requested`/`approved` 或终态；是否「现行」由调用方结合 `state` 与会话是否结束判断，本接口已保证不含 `ended` 会话。
 
 ### 7.1 `GET /outbox/pending?limit=10&owner_open_id=ou_A`
 
