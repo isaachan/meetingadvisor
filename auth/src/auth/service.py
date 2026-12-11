@@ -26,6 +26,14 @@ from .transport import FeishuTransport
 _CODE = re.compile(r'[A-Za-z0-9_-]{1,4096}\Z')
 
 
+def _has_token(store, open_id):
+    """Whether a stored token exists; an unreadable record still counts as present."""
+    try:
+        return store.read(open_id) is not None
+    except AuthError:
+        return True
+
+
 class AuthService:
     def __init__(self, credentials, data_dir, *, base_url, transport=None,
                  clock=time.time, state_ttl_s=DEFAULT_STATE_TTL_S,
@@ -277,6 +285,13 @@ class AuthService:
         if entry.get('intent') != CREDENTIALS_MANAGE_INTENT:
             raise AuthError('oauth_invalid_callback')
         return entry
+
+    def credentials_manage_status(self, state):
+        """Which providers already hold a token (booleans only, never the value)."""
+        entry = self.credentials_manage_peek(state)
+        open_id = entry['open_id']
+        return {'nsdp': _has_token(self.nsdp_store, open_id),
+                'jira': _has_token(self.jira_store, open_id)}
 
     def credentials_manage_submit(self, state, provider, token):
         """Store one provider's token; the state stays usable until it expires."""

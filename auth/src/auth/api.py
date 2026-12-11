@@ -65,6 +65,11 @@ h2{font-size:15px;font-weight:600;margin:0 0 4px}
 .hint a:hover{text-decoration:underline}
 .chip{font-size:10px;font-weight:600;letter-spacing:.06em;color:var(--primary);
 background:oklch(60% 0.14 210/.15);border-radius:9999px;padding:3px 9px;white-space:nowrap}
+.tags{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.status{font-size:10px;font-weight:600;letter-spacing:.06em;border-radius:9999px;
+padding:3px 9px;white-space:nowrap}
+.status.ok{color:var(--success);background:oklch(65% 0.14 150/.15)}
+input[type=password]::placeholder{color:var(--fg);opacity:.55;letter-spacing:.1em}
 .field{display:block;margin-bottom:14px}
 .field span{display:block;font-size:11px;font-weight:600;letter-spacing:.04em;
 color:var(--muted-fg);margin-bottom:6px}
@@ -96,46 +101,117 @@ _MANAGE_TEMPLATE = """<!doctype html>
 <p class="eyebrow">会参谋</p>
 <h1>凭据管理</h1>
 <p class="lede">分别更新 NSDP token 与 Jira PAT。页面只保存你粘贴的内容，不会显示已保存的 token。</p>
-__BANNER__
-<form class="panel" method="post" action="__PATH__?state=__STATE__" autocomplete="off">
+<div id="banner-slot">__BANNER__</div>
+<form id="form-nsdp" class="panel manage" data-provider="nsdp" method="post"
+action="__PATH__?state=__STATE__" autocomplete="off">
 <input type="hidden" name="provider" value="nsdp">
 <div class="panel-head"><div>
 <h2>NSDP token</h2>
 <p class="hint">用于查询版本计划。没有 token？<a href="__NSDP_APPLY__" target="_blank" rel="noopener noreferrer">前往 NSDP 申请 ↗</a></p>
-</div><span class="chip">NSDP</span></div>
+</div><div class="tags"><span class="chip">NSDP</span><span class="status ok" data-provider="nsdp" __NSDP_STATUS_HIDDEN__>✓ 已配置</span></div></div>
 <label class="field"><span>NSDP token</span>
-<input type="password" name="token" maxlength="512" required placeholder="粘贴 NSDP token" autocomplete="new-password"></label>
+<input type="password" name="token" maxlength="512" required placeholder="__NSDP_PLACEHOLDER__" autocomplete="new-password"></label>
 <div class="actions"><button type="submit" class="primary">保存 NSDP token</button></div>
 </form>
-<form class="panel" method="post" action="__PATH__?state=__STATE__" autocomplete="off">
+<form id="form-jira" class="panel manage" data-provider="jira" method="post"
+action="__PATH__?state=__STATE__" autocomplete="off">
 <input type="hidden" name="provider" value="jira">
 <div class="panel-head"><div>
 <h2>Jira PAT</h2>
 <p class="hint">用于查询 Jira。没有 PAT？<a href="__JIRA_APPLY__" target="_blank" rel="noopener noreferrer">前往 Jira 申请 ↗</a></p>
-</div><span class="chip">Jira</span></div>
+</div><div class="tags"><span class="chip">Jira</span><span class="status ok" data-provider="jira" __JIRA_STATUS_HIDDEN__>✓ 已配置</span></div></div>
 <label class="field"><span>Jira Personal Access Token</span>
-<input type="password" name="token" maxlength="512" required placeholder="粘贴 Jira PAT" autocomplete="new-password"></label>
+<input type="password" name="token" maxlength="512" required placeholder="__JIRA_PLACEHOLDER__" autocomplete="new-password"></label>
 <div class="actions"><button type="submit" class="primary">保存 Jira PAT</button></div>
 </form>
 <p class="foot">链接 10 分钟内有效，仅发送给发起人。请勿转发。</p>
-</main></body></html>"""
+</main>
+<script>
+(function () {
+  var path = __PATH_JS__;
+  var state = __STATE_JS__;
+  var dots = '••••••••••••';
+  var labels = {nsdp: 'NSDP token', jira: 'Jira PAT'};
+  var placeholders = {nsdp: '粘贴 NSDP token', jira: '粘贴 Jira PAT'};
+
+  function showBanner(kind, text) {
+    var slot = document.getElementById('banner-slot');
+    var banner = document.createElement('div');
+    banner.className = 'banner ' + kind;
+    banner.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+    banner.textContent = text;
+    slot.replaceChildren(banner);
+  }
+
+  function setConfigured(provider, configured) {
+    var status = document.querySelector('.status[data-provider="' + provider + '"]');
+    if (status) { status.hidden = !configured; }
+    var input = document.querySelector('form[data-provider="' + provider + '"] input[name="token"]');
+    if (input) { input.placeholder = configured ? dots : (placeholders[provider] || ''); }
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('form.manage'), function (form) {
+    form.addEventListener('submit', function (event) {
+      if (!window.fetch) { return; }
+      event.preventDefault();
+      var provider = form.getAttribute('data-provider');
+      var input = form.querySelector('input[name="token"]');
+      var button = form.querySelector('button[type="submit"]');
+      button.disabled = true;
+      fetch(path + '?state=' + encodeURIComponent(state), {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json'},
+        body: 'provider=' + encodeURIComponent(provider) + '&token=' + encodeURIComponent(input.value)
+      }).then(function (response) {
+        return response.json().then(function (data) { return {ok: response.ok, data: data}; });
+      }).then(function (result) {
+        if (!result.ok) {
+          showBanner('error', result.data.error || '保存失败，请重试。');
+          return;
+        }
+        showBanner('success', '已保存 ' + (labels[provider] || provider) + '。可继续更新另一项。');
+        input.value = '';
+        var configured = result.data.configured || {};
+        Object.keys(configured).forEach(function (name) {
+          setConfigured(name, !!configured[name]);
+        });
+      }).catch(function () {
+        showBanner('error', '保存失败，请检查网络后重试。');
+      }).then(function () {
+        button.disabled = false;
+      });
+    });
+  });
+})();
+</script>
+</body></html>"""
 
 _SAVED_LABELS = {'nsdp': 'NSDP token', 'jira': 'Jira PAT'}
+_DOTS = '••••••••••••'
 
 
-def _manage_page(state, *, saved='', error=''):
+def _manage_page(state, *, saved='', error='', configured=None):
+    configured = configured or {}
     banner = ''
     if saved in _SAVED_LABELS:
         banner = ('<div class="banner success" role="status">已保存 '
                   + _SAVED_LABELS[saved] + '。可继续更新另一项。</div>')
     elif error:
         banner = '<div class="banner error" role="alert">' + escape(error) + '</div>'
+    nsdp_ready = bool(configured.get('nsdp'))
+    jira_ready = bool(configured.get('jira'))
     return (_MANAGE_TEMPLATE.replace('__STYLE__', _MANAGE_STYLE)
             .replace('__BANNER__', banner)
+            .replace('__PATH_JS__', json.dumps(CREDENTIALS_MANAGE_PATH))
+            .replace('__STATE_JS__', json.dumps(state))
             .replace('__PATH__', CREDENTIALS_MANAGE_PATH)
             .replace('__STATE__', escape(state))
             .replace('__NSDP_APPLY__', _NSDP_APPLY_URL)
-            .replace('__JIRA_APPLY__', _JIRA_APPLY_URL))
+            .replace('__JIRA_APPLY__', _JIRA_APPLY_URL)
+            .replace('__NSDP_PLACEHOLDER__', _DOTS if nsdp_ready else '粘贴 NSDP token')
+            .replace('__JIRA_PLACEHOLDER__', _DOTS if jira_ready else '粘贴 Jira PAT')
+            .replace('__NSDP_STATUS_HIDDEN__', '' if nsdp_ready else 'hidden')
+            .replace('__JIRA_STATUS_HIDDEN__', '' if jira_ready else 'hidden'))
 
 
 def _api_error(exc: AuthError):
@@ -259,11 +335,11 @@ class _Handler(BaseHTTPRequestHandler):
             state = query.get('state', [None])[0]
             saved = query.get('saved', [''])[0]
             try:
-                self._service().credentials_manage_peek(state)
+                configured = self._service().credentials_manage_status(state)
             except AuthError:
                 self._reply_page(400, _INVALID_PAGE)
                 return
-            self._reply_page(200, _manage_page(state, saved=saved))
+            self._reply_page(200, _manage_page(state, saved=saved, configured=configured))
             return
         if parsed.path.startswith('/credentials/') and parsed.path.endswith('/token'):
             open_id = parsed.path[len('/credentials/'):-len('/token')]
@@ -337,25 +413,39 @@ class _Handler(BaseHTTPRequestHandler):
         if parsed.path == CREDENTIALS_MANAGE_PATH:
             query = parse.parse_qs(parsed.query, keep_blank_values=True)
             state = query.get('state', [None])[0]
+            wants_json = 'application/json' in (self.headers.get('Accept') or '')
             try:
                 provider, token = self._read_manage_form()
                 outcome = self._service().credentials_manage_submit(state, provider, token)
             except AuthError as exc:
                 try:
-                    self._service().credentials_manage_peek(state)
+                    configured = self._service().credentials_manage_status(state)
                 except AuthError:
-                    self._reply_page(400, _INVALID_PAGE)
+                    if wants_json:
+                        self._reply_json(400, {'error': '链接无效或已过期，请回到飞书重新发起。'})
+                    else:
+                        self._reply_page(400, _INVALID_PAGE)
                     return
                 if exc.reason in ('nsdp_invalid_token', 'nsdp_invalid_provider'):
                     message = ('token 格式无效，请检查后重试。'
                                if exc.reason == 'nsdp_invalid_token'
                                else '未知的凭据类型。')
-                    self._reply_page(400, _manage_page(state, error=message))
+                    if wants_json:
+                        self._reply_json(400, {'error': message})
+                    else:
+                        self._reply_page(400, _manage_page(state, error=message,
+                                                           configured=configured))
+                elif wants_json:
+                    self._reply_json(400, {'error': '保存失败，请重试。'})
                 else:
                     self._reply_page(400, _INVALID_PAGE)
                 return
-            self._redirect(f'{CREDENTIALS_MANAGE_PATH}?state={state}'
-                           f'&saved={outcome["provider"]}', status=303)
+            if wants_json:
+                self._reply_json(200, {'saved': outcome['provider'],
+                                       'configured': self._service().credentials_manage_status(state)})
+            else:
+                self._redirect(f'{CREDENTIALS_MANAGE_PATH}?state={state}'
+                               f'&saved={outcome["provider"]}', status=303)
             return
         if parsed.path.startswith('/credentials/') and parsed.path.endswith('/invalidate'):
             open_id = parsed.path[len('/credentials/'):-len('/invalidate')]

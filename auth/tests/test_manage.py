@@ -40,6 +40,17 @@ class ManagePageTests(unittest.TestCase):
         with OPENER.open(req, timeout=5) as response:
             return response.status, response.read().decode('utf-8')
 
+    def post_form_json(self, path, fields):
+        data = parse.urlencode(fields).encode()
+        req = request.Request(self.url(path), data=data, method='POST',
+                              headers={'Content-Type': 'application/x-www-form-urlencoded',
+                                       'Accept': 'application/json'})
+        try:
+            with OPENER.open(req, timeout=5) as response:
+                return response.status, json.loads(response.read())
+        except error.HTTPError as exc:
+            return exc.code, json.loads(exc.read())
+
     def get(self, path):
         with OPENER.open(request.Request(self.url(path)), timeout=5) as response:
             return response.status, response.read().decode('utf-8')
@@ -79,6 +90,41 @@ class ManagePageTests(unittest.TestCase):
         self.assertEqual(
             json.loads(self.get('/credentials/ou_A/token?provider=jira')[1])['token'],
             'jira-secret-1')
+
+    def test_page_marks_configured_provider_with_badge_and_dots(self):
+        path = self.start()['manage_url'][len('https://auth.internal'):]
+        _, page = self.get(path)
+        self.assertIn('data-provider="nsdp" hidden', page)
+        self.assertIn('data-provider="jira" hidden', page)
+        self.assertIn('placeholder="粘贴 NSDP token"', page)
+        self.post_form(path, {'provider': 'nsdp', 'token': 'nsdp-secret-1'})
+        _, page = self.get(path)
+        self.assertNotIn('data-provider="nsdp" hidden', page)
+        self.assertIn('data-provider="jira" hidden', page)
+        self.assertIn('placeholder="••••••••••••"', page)
+        self.assertNotIn('nsdp-secret-1', page)
+
+    def test_json_submit_reports_configured_without_echoing_token(self):
+        path = self.start()['manage_url'][len('https://auth.internal'):]
+        status, payload = self.post_form_json(path, {'provider': 'nsdp',
+                                                     'token': 'nsdp-secret-1'})
+        self.assertEqual(status, 200)
+        self.assertEqual(payload['saved'], 'nsdp')
+        self.assertEqual(payload['configured'], {'nsdp': True, 'jira': False})
+        self.assertNotIn('nsdp-secret-1', json.dumps(payload))
+        status, payload = self.post_form_json(path, {'provider': 'jira',
+                                                     'token': 'jira-secret-1'})
+        self.assertEqual(status, 200)
+        self.assertEqual(payload['configured'], {'nsdp': True, 'jira': True})
+        self.assertNotIn('jira-secret-1', json.dumps(payload))
+
+    def test_json_invalid_token_returns_message_without_echo(self):
+        path = self.start()['manage_url'][len('https://auth.internal'):]
+        status, payload = self.post_form_json(path, {'provider': 'nsdp',
+                                                     'token': 'has space'})
+        self.assertEqual(status, 400)
+        self.assertIn('格式无效', payload['error'])
+        self.assertNotIn('has space', json.dumps(payload))
 
     def test_state_survives_repeated_updates_within_ttl(self):
         path = self.start()['manage_url'][len('https://auth.internal'):]
