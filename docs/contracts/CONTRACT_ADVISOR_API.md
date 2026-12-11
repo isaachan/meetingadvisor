@@ -2,6 +2,8 @@
 
 # Advisor 内部 API 契约（bot ↔ advisor）
 
+> **v2.18（2026-12-11）**：解析主日历改为按 `type=primary && role=owner` 且未删除选择调用者自己的主日历，并分页读取日历列表（`page_size=1000`，按 `has_more`/`page_token` 翻页，设页数上限），不受日历总数与排序影响。新增错误码 `calendar_not_found`：未找到调用者自己的主日历（确定性账号状态，不触发即时会议 VC 兜底）。见 [INCIDENT_2026-12-10](../plans/INCIDENT_2026-12-10_calendar-primary-not-on-first-page.md)。
+
 > **v2.17（2026-12-08）**：普通和 Supervisor 入会（新建或复用）只检查飞书 OAuth 和 Jira PAT。NSDP token 可选，缺失不进入 `missing_credentials`；会中缺少 NSDP token 不触发授权通知，已有凭据被 NSDP 拒绝（401）时仍按原规则通知。本条更新下文 v1.6／v2.10 的入会规则。
 
 > **v2.15（2026-12-05）**：幂等键绑定请求指纹（修复 review #1）——advisor 现在的 `idempotency` 记录 `digest([接口/路径参数, 请求体])`；同 `X-Idempotency-Key` 同请求照旧重放，同 key 不同请求改为 409 `operation_conflict`，不再把前一个响应错发。schema v15 新增 `idempotency.fingerprint`（历史行 NULL 时兼容重放）。语义与 §11 `bot_operations` 的 fingerprint 校验对齐。
@@ -52,6 +54,7 @@
 | `not_found` | 会话/订阅请求不存在；或订阅目标会议未命中 | 回用户"未找到该会议或会议已结束" |
 | `authorization_required` | 组织者凭据缺失/失效。飞书变体附 `authorize_url`；NSDP 变体（v1.1）附 `provider:"nsdp"` + `submit_url`（一次性提交链接，见 CONTRACT_AUTH §8）。即时会议兜底时若旧 token 缺 VC scope，intent 为 `instant:<会议号>` | 把授权链接/提交链接转发给小A（NSDP 变体用 NSDP 话术） |
 | `meeting_not_found` | 日历中无此会议，或该会议号无可解析场次（循环系列已结束/该场被删除）；即时会议兜底也未找到调用者正在参加的同号 VC 会议 | 告知原因，并提示即时会议需先进入会议再发送「入会 会议号」 |
+| `calendar_not_found`（v2.18） | 未找到调用者自己的主日历（日历列表无 `type=primary && role=owner` 且未删除的条目） | 告知无法读取会议列表，请确认飞书日历可正常打开后重试 |
 | `not_organizer` | 正常模式下调用者非日历组织者／即时会议主持人 | 告知原因 |
 | `not_in_meeting`（v2.12） | 即时会议中调用者是合资格 supervisor，但当前不在该 VC 会议中 | 告知“即时会议需要先进入会议，再开启会参谋” |
 | `outside_window` | 当前不在会议时间窗内；若即时会议兜底也未能证明会议进行中，保留此码 | 告知原因 |
@@ -111,7 +114,7 @@
 ```
 
   小A/小C 完成授权后重发入会指令（state 已绑定意图，auth 侧可提示续接）。
-- 拒绝码全集：`authorization_required` / `meeting_not_found` / `meeting_ambiguous` / `not_organizer` / `not_supervisor` / `not_invited` / `not_in_meeting` / `outside_window` / `session_claimed` / `instance_draining` / `claim_conflict`（`instance_ended` 保留兼容、不再产生）。
+- 拒绝码全集：`authorization_required` / `meeting_not_found` / `calendar_not_found` / `meeting_ambiguous` / `not_organizer` / `not_supervisor` / `not_invited` / `not_in_meeting` / `outside_window` / `session_claimed` / `instance_draining` / `claim_conflict`（`instance_ended` 保留兼容、不再产生）。
 - 幂等与并发：同一 owner 对同一实例的 running/paused 会话重试 → 返回既有会话（`existing:true`，不重建、令牌不换）；同一日历事件改期后再入会 → 复用本人同模式的 running/paused 会话并把实例键更新为新场次（新键已被同作用域未结束会话占用时保留原键）；draining 重试 → `instance_draining`；已 ended 后再发入会（新 message_id/幂等键）→ 新建会话。并发双人抢占同一实例 → 事务级唯一约束，后到者 `session_claimed`；同 key 重放 → 原响应。
 
 ### 2.1 `POST /supervisor/sessions` —— 显式 supervisor 上线（T39）

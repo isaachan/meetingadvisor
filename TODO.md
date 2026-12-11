@@ -1,6 +1,6 @@
 # 待办
 
-- [ ] **T56 · 会议列表选主日历分页与归属修复（prod incident）**（2026-12-11 立项，修复中）：prod 用户日历列表 261 项，`_window_events` 只读第一页（`page_size=50`）且取第一条 `type=primary` 不区分归属，导致找不到自己的主日历并误报 `meeting_not_found`。修复：抽出 `_primary_calendar_id`，`page_size=1000` + `has_more`/`page_token` 翻页（设页数上限），只认 `type=primary && role=owner && !is_deleted`；新增错误码 `calendar_not_found`（不再复用 `meeting_not_found`），bot 补对应话术，契约错误码表更新，并补 advisor/bot 测试。诊断与方案见 [INCIDENT_2026-12-10_calendar-primary-not-on-first-page.md](docs/plans/INCIDENT_2026-12-10_calendar-primary-not-on-first-page.md)。
+- [x] **T56 · 会议列表选主日历分页与归属修复（prod incident）**（2026-12-11 完成）：prod 用户日历列表 261 项，`_window_events` 只读第一页（`page_size=50`）且取第一条 `type=primary` 不区分归属，导致找不到自己的主日历并误报 `meeting_not_found`。修复：抽出 `_primary_calendar_id`，`page_size=1000` + `has_more`/`page_token` 翻页（页数上限 5），只认 `type=primary && role=owner && !is_deleted`；新增错误码 `calendar_not_found`（不再复用 `meeting_not_found`，上线不再触发即时会议 VC 兜底），bot 补对应话术，契约错误码表更新。测试：advisor 386、bot 95、integrations 48（skip 2）通过，ruff／pyright 通过。诊断与方案见 [INCIDENT_2026-12-10_calendar-primary-not-on-first-page.md](docs/plans/INCIDENT_2026-12-10_calendar-primary-not-on-first-page.md)。
 
 - [ ] **T55 · STT 最大会话数改为 env 参数**（2026-12-11）：`stt-server` 的 `--max-sessions` 此前硬编码默认 8，启动脚本未暴露。新增 `STT_MAX_SESSIONS` 环境变量，`prod-run.sh` / `local-up.sh` 以 `${STT_MAX_SESSIONS:-8}` 传入 `--max-sessions`，并在 `prod.env.example` / `local.env.example` 中作为可选参数说明。
 
