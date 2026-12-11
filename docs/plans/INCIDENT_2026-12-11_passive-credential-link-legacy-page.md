@@ -21,7 +21,7 @@ Jessie 当时走的是第二条。她点的是「需要完成授权」卡片上�
 这是 T42 当时有意保留的：
 
 - `TODO.md` T42：“保留现有被动补交一次性链接”。
-- `docs/plans/CREDENTIALS_MANAGE_PAGE.md:17`：“不改变现有‘缺凭据’被动提交流程”；`:47`：“旧的 `/nsdp/submit`、`/jira/submit` 一次性通道保留不动，用于被动补交与 reminder”。
+- 已删除的 `CREDENTIALS_MANAGE_PAGE.md`（T42 方案，随 T57 删除）：当时写明“不改变现有‘缺凭据’被动提交流程”，且“旧的 `/nsdp/submit`、`/jira/submit` 一次性通道保留不动，用于被动补交与 reminder”。
 - `docs/contracts/CONTRACT_AUTH.md` §10：“与 §8/§9 的一次性提交通道并存：后者仍用于缺凭据/401 时的被动补交”。
 
 问题在于：对用户来说，“补交凭据”和“凭据管理”是同一件事，却会看到两张风格和内容都不一样的页面，容易以为是旧版本。
@@ -148,7 +148,7 @@ Bot 对话库里她 12-11 的卡片：
 
 - `docs/contracts/CONTRACT_AUTH.md` 升 v1.13：删除 §8.1 的 `POST /token-submissions/start`、§8.2 的一次性表单、§9 里的一次性链接描述。§8 / §9 的内部读取与失效接口、存储格式、红线保留。§10 改为“合并页是唯一的提交入口，主动更新与被动补交都走它”，删除“与一次性通道并存”那一条。
 - `docs/contracts/CONTRACT_ADVISOR_API.md` 升 v2.18：`:53`、`:79` 两处的 `submit_url` 改为 `manage_url`，“一次性”改为“10 分钟内可重复提交”。
-- `TODO.md` 新增一条任务引用本文档。T42 和 `docs/plans/CREDENTIALS_MANAGE_PAGE.md` 是历史记录，不改写。
+- `TODO.md` 新增一条任务引用本文档。T42 条目保留；`CREDENTIALS_MANAGE_PAGE.md` 与 `OAUTH_CALLBACK_PUBLIC_EXPOSURE.md` 已随 T57 删除。
 
 ### 5.3 安全性
 
@@ -208,7 +208,7 @@ Bot 对话库里她 12-11 的卡片：
 | 2 | 部署瞬间在途的一次性链接 | 最长 10 分钟的窗口，见 §5.6。 |
 | 3 | 合并页不指示缺哪一项 | 可选增强：链接带 `missing=jira`，页面高亮对应卡片并写明“上线需要 Jira PAT”。不做也不影响流程。 |
 | 4 | 命名已经不准确 | advisor 的 `NsdpService` / `nsdp.py` 同时负责 NSDP 和 Jira 提醒。改名是额外重构，本次不建议顺带做。 |
-| 5 | 历史文档 | `docs/plans/OAUTH_CALLBACK_PUBLIC_EXPOSURE.md` 等历史方案文档仍提到旧路径，不改写。 |
+| 5 | 历史文档 | T42 的 `CREDENTIALS_MANAGE_PAGE.md` 与 `OAUTH_CALLBACK_PUBLIC_EXPOSURE.md` 已随 T57 删除；release-notes 中的历史引用保留不动。 |
 
 ## 6. 附带观察
 
