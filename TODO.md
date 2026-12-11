@@ -1,5 +1,7 @@
 # 待办
 
+- [ ] **T56 · 会议列表选主日历分页与归属修复（prod incident）**（2026-12-11 立项，修复中）：prod 用户日历列表 261 项，`_window_events` 只读第一页（`page_size=50`）且取第一条 `type=primary` 不区分归属，导致找不到自己的主日历并误报 `meeting_not_found`。修复：抽出 `_primary_calendar_id`，`page_size=1000` + `has_more`/`page_token` 翻页（设页数上限），只认 `type=primary && role=owner && !is_deleted`；新增错误码 `calendar_not_found`（不再复用 `meeting_not_found`），bot 补对应话术，契约错误码表更新，并补 advisor/bot 测试。诊断与方案见 [INCIDENT_2026-12-10_calendar-primary-not-on-first-page.md](docs/plans/INCIDENT_2026-12-10_calendar-primary-not-on-first-page.md)。
+
 - [ ] **T55 · STT 最大会话数改为 env 参数**（2026-12-11）：`stt-server` 的 `--max-sessions` 此前硬编码默认 8，启动脚本未暴露。新增 `STT_MAX_SESSIONS` 环境变量，`prod-run.sh` / `local-up.sh` 以 `${STT_MAX_SESSIONS:-8}` 传入 `--max-sessions`，并在 `prod.env.example` / `local.env.example` 中作为可选参数说明。
 
 - [ ] **T54 · LLM-Gateway worker 存储异常韧性（Uncle Bob review A1）**（2026-12-10 立项，方案待实施）：`ExecutionScheduler._worker` 无异常边界，一次 `next_queued()`/`finish()` 存储异常即永久损失一个 worker，`/healthz` 仍固定返回 ok。修复：存储层保留“可恢复（`sqlite3.OperationalError`）vs 致命”错误区分并归一裸异常；worker 循环对可恢复错误有界退避重试、致命错误停活；`finish` 收口为带重试 helper，落库失败保留 `running` 交 lease 超时回收；新增 `/readyz` 反映 worker 存活，`/healthz` 保持 liveness。测试需覆盖“注入一次故障后后续正常任务仍完成”。问题描述与方案见 [LLM_GATEWAY_WORKER_RESILIENCE.md](docs/plans/LLM_GATEWAY_WORKER_RESILIENCE.md)。
