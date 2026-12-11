@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="会参谋飞书交付流程互动原型，区分飞书卡片、普通网页和原生弹窗。">
+  <title>会参谋 · 飞书交互演示</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="./"><span class="brand-icon">会</span><span>会参谋 <small>交互演示</small></span></a>
+    <span class="prototype-label">浏览器本地模拟 · 不连接真实业务</span>
+  </header>
+  <main class="layout">
+    <aside class="console" aria-label="演示控制台">
+      <p class="eyebrow">体验完整流程</p>
+      <h1>从第一次见面，<br>到会议进行中。</h1>
+      <p class="intro">点击右侧卡片上的按钮，走一遍交付流程。每个界面都会标明它属于飞书，还是普通网页。</p>
+      <div class="scenario-buttons" aria-label="选择演示场景">
+        <button data-scenario="owner">首次开启会参谋</button>
+        <button data-scenario="subscriber">参会者申请订阅</button>
+        <button data-scenario="resume">会中重新召唤控制卡</button>
+      </div>
+      <section class="controls">
+        <h2>模拟外部变化</h2>
+        <p class="hint">以下是演示控制，不属于飞书卡片。</p>
+        <div class="control-grid">
+          <button data-action="connect" id="sim-connect">客户端连接</button>
+          <button data-action="receive" id="sim-receive">开始接收声音</button>
+          <button data-action="disconnect" id="sim-disconnect">模拟断连</button>
+          <button data-action="advice" id="sim-advice">推送 4 条建议</button>
+          <button data-action="expire-cards">旧卡操作失效</button>
+          <button data-action="expire-web" id="sim-expire-web">网页链接过期</button>
+          <button data-action="expire-approval" id="sim-expire-approval">审批超时</button>
+        </div>
+      </section>
+      <section class="legend">
+        <h2>界面标识</h2>
+        <p><span class="kind feishu">飞书卡片</span> Bot 发出的消息卡片</p>
+        <p><span class="kind webpage">普通网页</span> 授权、凭据或使用指引</p>
+        <p><span class="kind native">原生弹窗</span> 飞书按钮的二次确认</p>
+      </section>
+      <p class="hint bottom-note">这是流程原型，卡片外观以真实飞书客户端为准。所有姓名、会议和建议均为示例，不需要输入真实 token。</p>
+    </aside>
+    <section class="stage" aria-label="交互体验区">
+      <div class="stage-heading"><span id="surface-label" class="kind feishu">飞书私聊</span><span id="stage-context">首次使用</span></div>
+      <div class="app-window">
+        <header class="chat-header"><span class="bot-avatar">会</span><div><strong>会参谋</strong><small>会议助手 · 交付流程演示</small></div><label class="actor-select">当前视角<select id="actor" aria-label="切换负责人或订阅者视角"><option value="owner">负责人 · 李明</option><option value="subscriber">订阅者 · 王芳</option></select></label></header>
+        <section id="chat-pane">
+          <div id="chat-log" class="chat-log" role="log" aria-label="模拟聊天记录" aria-live="polite"></div>
+          <nav class="bot-menu" aria-label="飞书机器人原生菜单"><span class="menu-label">机器人菜单</span><button data-action="summon">当前状态</button><button data-action="meetings">会议列表</button><button data-action="settings">连接与设置</button></nav>
+          <form id="message-form" class="composer"><input id="message-input" aria-label="给 Bot 发送演示消息" placeholder="输入「状态」随时召唤新控制卡" autocomplete="off"><button type="submit">发送</button></form>
+        </section>
+        <section id="web-pane" class="web-pane" hidden aria-label="普通网页模拟"></section>
+      </div>
+      <p class="stage-note" id="stage-note">先选择这次要做什么。只有开启者需要 Jira；NSDP 始终可选。</p>
+    </section>
+  </main>
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title"><span class="kind native">飞书原生确认弹窗</span><h2 id="confirm-title">停止本场会参谋？</h2><p>停止接入声音和生成新建议。飞书会议会继续。</p><div class="dialog-actions"><button data-action="cancel-stop">取消</button><button class="danger" data-action="confirm-stop">确认停止</button></div></dialog>
+  <script type="module" src="./app.mjs"></script>
+</body>
+</html>

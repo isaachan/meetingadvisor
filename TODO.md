@@ -1,5 +1,7 @@
 # 待办
 
+- [x] **T62 · 飞书交付流程互动网站**（2026-12-11 完成）：在 `studies/feishu-card-journey-site` 实现无后端互动原型，明确标注飞书卡片、普通网页、原生确认弹窗和原型控制台；覆盖开启、飞书/Jira 配置、订阅审批、未来建议分发、连接恢复、菜单／文字召唤新卡、过期和旧对象保护。只使用模拟数据，不接收真实 token。12 项网站流程测试及原全量 1074 项（含 integration，7 项按环境跳过）无失败，模块语法、HTML/DOM 引用和静态 HTTP 检查通过；已检查，无额外重构必要。已通过 Sites 私密发布，地址与运行说明见 [README](studies/feishu-card-journey-site/README.md)；浏览器预览通道不可用，视觉与浏览器点击尚待验收。实现、验证及文档合为一个任务、一次 commit。
+
 - [x] **T61 · A1/A2 飞书原生卡片发送 demo**（2026-12-11 完成本地实现）：在 `studies/feishu-card-layout` 提供独立标准库 Python 程序，接收 app id、app secret、接收人 open id 和 A1/A2 卡片编号，直接发送 JSON 2.0 原生卡片；支持 `--dry-run` 和环境变量 secret，错误输出脱敏、不自动重发。仅验证卡片呈现，按钮使用演示链接，不接入会议业务或注册回调监听。运行与真实客户端走查见 [README](studies/feishu-card-layout/README.md)。新增 8 项离线测试；全量 15 组 1074 项（含 integration 49 项，按环境共跳过 7 项）无失败；demo Ruff/Pyright 通过。已检查，无额外重构必要；真实飞书呈现待使用者填入凭据后验收。实现、验证及文档合为一个任务、一次 commit。
 
 - [x] **T60 · 「我的订阅」排除已结束会议（prod incident）**（2026-12-11 完成）：prod 报告「我的订阅」把 11-17～11-23 已结束会话的 3 条 `approved` 订阅持续显示为现行并带「退订」。根因 `SubscriptionRepository.for_subscriber` 只按 `subscriber_open_id` 返回全部行、不看会话状态。修复：查询加 `AND e.phase<>'ended'`，`GET /subscriptions` 只返回未结束会话上的订阅（`draining` 仍列、可退订；不改 `revoke` 写入行为，静态旧卡片退订属已知边界）。同步契约 v2.20 §7.0、`STATE_MACHINES` §3.2、Bot README/BOT_DIALOGUE 与单测、integration。测试：advisor 390、integrations 49（skip 2）、scripts 26 通过，ruff/pyright 通过。诊断与方案见 [INCIDENT_2026-12-11_my-subscriptions-lists-ended-sessions.md](docs/plans/INCIDENT_2026-12-11_my-subscriptions-lists-ended-sessions.md) §5。部署后按 §5.6 走查。
