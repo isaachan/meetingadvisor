@@ -40,6 +40,8 @@ bot serve --advisor-url http://127.0.0.1:8380 --database ../data/bot/dialogue.sq
 
 业务状态、可恢复操作和关键事件通知由 advisor 持久化；Bot 独立保存对话与卡片状态。通知不参与会议排空，暂停／停止不会误取消关键通知。明确拒收可重试，网络结果未知记为 `uncertain`，保留审计，不盲目重发。
 
+对话模型调用遇到瞬时失败（超时、连接失败、HTTP 408/425/429/5xx）会自动重试一次，间隔 1 秒；仍失败时回复「对话服务暂时不可用」并写入 `model_unavailable:<reason>` 任务行，`bot.log` 记录 `reason`/`status`。配置类错误（其它 4xx、响应不合法）不重试。
+
 ```bash
 ruff check src tests
 pyright

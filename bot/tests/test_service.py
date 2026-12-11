@@ -40,9 +40,12 @@ class FakeModel:
 
     def plan(self, text, history, snapshot, **kwargs):
         self.calls.append((text, history, snapshot))
-        if isinstance(self.intent, Exception):
-            raise self.intent
-        return self.intent
+        outcome = self.intent
+        if isinstance(outcome, list):
+            outcome = outcome.pop(0) if len(outcome) > 1 else outcome[0]
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
 
 
 class FakeAdvisor:
@@ -139,6 +142,7 @@ class BotServiceTests(unittest.TestCase):
             model=self.model,
             clock=lambda: self.now,
         )
+        self.bot.MODEL_RETRY_DELAY = 0
         self.counter = 0
 
     def say(self, text="自然语言", actor="ou_A"):
@@ -503,6 +507,42 @@ class BotServiceTests(unittest.TestCase):
                 "SELECT state, error FROM tasks WHERE task_id='message-1'"
             ).fetchone()[:],
             ("done", "model_unavailable:timeout"),
+        )
+
+    def test_transient_model_failure_is_retried_once(self):
+        self.model.intent = [
+            ModelUnavailable("slow", reason="timeout", transient=True),
+            Intent("out_of_scope", reply="你好"),
+        ]
+        with self.assertLogs("bot.service", level="WARNING") as logs:
+            message = self.say("hi")
+        self.assertEqual(len(self.model.calls), 2)
+        self.assertIn("我可以帮你", str(message))
+        self.assertTrue(any("attempt=1" in line for line in logs.output))
+
+    def test_non_transient_model_failure_is_not_retried(self):
+        self.model.intent = ModelUnavailable(
+            "bad", reason="http", status=401, transient=False
+        )
+        with self.assertLogs("bot.service", level="WARNING"):
+            message = self.say("hi")
+        self.assertEqual(len(self.model.calls), 1)
+        self.assertIn("对话服务暂时不可用", str(message))
+
+    def test_consecutive_transient_failures_stop_after_two_attempts(self):
+        self.model.intent = [
+            ModelUnavailable("slow", reason="timeout", transient=True),
+            ModelUnavailable("slow", reason="timeout", transient=True),
+        ]
+        with self.assertLogs("bot.service", level="WARNING") as logs:
+            message = self.say("hi")
+        self.assertEqual(len(self.model.calls), 2)
+        self.assertIn("对话服务暂时不可用", str(message))
+        self.assertEqual(
+            sum("bot model call failed" in line for line in logs.output), 2
+        )
+        self.assertEqual(
+            sum("bot model unavailable" in line for line in logs.output), 1
         )
 
     def test_authorization_card_continues_original_target_without_text(self):

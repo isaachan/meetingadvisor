@@ -89,6 +89,9 @@ def _copyable_url(url):
 
 
 class BotService:
+    MODEL_ATTEMPTS = 2
+    MODEL_RETRY_DELAY = 1
+
     def __init__(
         self,
         advisor,
@@ -192,6 +195,25 @@ class BotService:
             self.store.bind_message(identifier, mid)
         return mid
 
+    def _plan(self, task, text, history, snapshot, now):
+        assert self.model is not None
+        for attempt in range(1, self.MODEL_ATTEMPTS + 1):
+            try:
+                return self.model.plan(text, history, snapshot, now=now)
+            except ModelUnavailable as exc:
+                LOG.warning(
+                    "bot model call failed: task=%s attempt=%d reason=%s status=%s elapsed=%.1fs",
+                    task["task_id"],
+                    attempt,
+                    exc.reason,
+                    exc.status,
+                    exc.elapsed,
+                )
+                if not exc.transient or attempt == self.MODEL_ATTEMPTS:
+                    raise
+                self._stop.wait(self.MODEL_RETRY_DELAY)
+        raise ModelUnavailable("model retries exhausted")
+
     def process_once(self):
         task = self.store.claim()
         if task is None:
@@ -212,7 +234,7 @@ class BotService:
                 now = datetime.datetime.fromtimestamp(
                     self.clock(), ZoneInfo("Asia/Shanghai")
                 ).isoformat()
-                intent = self.model.plan(text, history, snapshot, now=now)
+                intent = self._plan(task, text, history, snapshot, now)
                 # Button clicks invalidate in-flight language interpretation.
                 if not self.store.finish_turn(
                     scope,
