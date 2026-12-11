@@ -166,6 +166,32 @@ class S3SubscriptionTests(unittest.TestCase):
         self.assertIn('已批准', result)
         bus.user_says(bed.service, 'ou_C', '结束会议')
 
+    def my_subscriptions_card(self, open_id):
+        card = self.bed.bus.card_says(self.bed.service, open_id, '我的订阅', '我的订阅')
+        self.assertIsNotNone(card, f'no subscriptions card for {open_id}')
+        return card.view
+
+    def test_my_subscriptions_hides_ended_session(self):
+        bed, bus = self.bed, self.bed.bus
+        self.open_and_stream('888000888', frames=0, owner='ou_G')
+        _reply_h, request_no = self.subscribe('ou_H', 'ou_G', '888000888')
+        bus.user_says(bed.service, 'ou_G', f'同意 #{request_no}')
+
+        card = self.my_subscriptions_card('ou_H')
+        texts = [item['text'] for item in card['items']]
+        self.assertTrue(any('888000888' in text for text in texts), card)
+        labels = [action['label'] for item in card['items'] for action in item['actions']]
+        self.assertIn('退订', labels)
+
+        bus.user_says(bed.service, 'ou_G', '结束会议')
+        wait_until(
+            lambda: all(s['phase'] == 'ended' for s in bed.admin_sessions()),
+            timeout=20)
+
+        card = self.my_subscriptions_card('ou_H')
+        self.assertEqual(card['items'], [])
+        self.assertEqual(card['text'], '当前没有待审批或已批准的订阅。')
+
     def test_ended_session_refuses_subscription(self):
         bed, bus = self.bed, self.bed.bus
         self.open_and_stream('666000666', frames=0, owner='ou_D')

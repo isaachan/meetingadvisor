@@ -203,6 +203,29 @@ class FakeImBus:
             return reply
         return ''
 
+    def card_says(self, service, open_id, text, title, *, timeout=20):
+        """Send text and return the first card whose title matches ``title``."""
+        self._counter += 1
+        with self._lock:
+            before_dms = len(self.dms)
+            before_replies = len(self.replies)
+        service.handle_message(open_id, text, f'om-in-{self._counter}')
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            with self._lock:
+                cards = [
+                    message for actor, message in self.dms[before_dms:]
+                    if actor == open_id and message_title(message) == title
+                ]
+                cards += [
+                    message for _, message in self.replies[before_replies:]
+                    if message_title(message) == title
+                ]
+            if cards:
+                return cards[-1]
+            time.sleep(0.02)
+        return None
+
     def join_says(self, service, open_id, text, *, timeout=20):
         """Send a 上线 command; the outcome (success command / error link)
         arrives as a DM. Joining has no interim ack, so ack is empty."""
