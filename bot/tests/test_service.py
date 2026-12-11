@@ -479,6 +479,11 @@ class BotServiceTests(unittest.TestCase):
         message = self.say("更新凭据")
         self.assertIn("授权服务暂时不可用", str(message))
 
+    def test_calendar_not_found_is_explained(self):
+        self.advisor.error = AdvisorApiError(409, "calendar_not_found", "down")
+        message = self.say("会议列表")
+        self.assertIn("没有找到你的飞书主日历", str(message))
+
     def test_unrelated_input_is_not_answered(self):
         self.model.intent = Intent("out_of_scope", reply="通用问题的答案")
         message = self.say("写个排序算法")
