@@ -491,11 +491,19 @@ class BotServiceTests(unittest.TestCase):
         self.assertTrue(message.view["actions"])
 
     def test_no_legacy_parser_when_model_unavailable(self):
-        self.model.intent = ModelUnavailable()
-        message = self.say("上线 123456789")
+        self.model.intent = ModelUnavailable("down", reason="timeout")
+        with self.assertLogs("bot.service", level="ERROR") as logs:
+            message = self.say("上线 123456789")
         self.assertFalse(self.advisor.calls)
         self.assertIsNone(message.view)
         self.assertIn("对话服务暂时不可用", str(message))
+        self.assertIn("reason=timeout", "\n".join(logs.output))
+        self.assertEqual(
+            self.store.db.execute(
+                "SELECT state, error FROM tasks WHERE task_id='message-1'"
+            ).fetchone()[:],
+            ("done", "model_unavailable:timeout"),
+        )
 
     def test_authorization_card_continues_original_target_without_text(self):
         self.advisor.notifications = [

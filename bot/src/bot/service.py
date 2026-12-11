@@ -252,10 +252,17 @@ class BotService:
                 prompt_version=getattr(self.model, "prompt_version", ""),
                 model=getattr(self.model, "model", ""),
             )
-        except ModelUnavailable:
+        except ModelUnavailable as exc:
+            LOG.error(
+                "bot model unavailable, user notified: task=%s reason=%s status=%s",
+                task["task_id"],
+                exc.reason,
+                exc.status,
+            )
             self._finish_error(
                 task,
                 plain("会参谋", "对话服务暂时不可用，请稍后重试。"),
+                error="model_unavailable:" + exc.reason,
             )
         except AdvisorApiError as exc:
             if exc.code == "advisor_unreachable":
@@ -274,14 +281,15 @@ class BotService:
                         "arguments": value.get("arguments", {}),
                     },
                 ),
+                error=exc.code,
             )
         except Exception:
             LOG.exception("Bot task failed: %s", task["task_id"])
             self.store.task_state(task["task_id"], "failed", error="processing_failed")
         return True
 
-    def _finish_error(self, task, card):
-        self.store.task_state(task["task_id"], "sending")
+    def _finish_error(self, task, card, *, error=""):
+        self.store.task_state(task["task_id"], "sending", error=error)
         try:
             self._send(
                 card,
@@ -295,7 +303,7 @@ class BotService:
                 task["task_id"], "uncertain", error="delivery_unknown"
             )
             return
-        self.store.task_state(task["task_id"], "done")
+        self.store.task_state(task["task_id"], "done", error=error)
 
     def _intent(self, task, intent, snapshot):
         name = intent.action
