@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import json
 import hashlib
 from pathlib import Path
+import time
 from urllib import error, request
 
 PROMPT_VERSION = "bot-dialogue-v1"
@@ -54,7 +55,22 @@ TOOL = {
 
 
 class ModelUnavailable(Exception):
-    pass
+    def __init__(
+        self,
+        message="invalid model result",
+        *,
+        reason="invalid_response",
+        status=0,
+        transient=False,
+        elapsed=0.0,
+    ):
+        super().__init__(message)
+        self.reason, self.status = reason, status
+        self.transient, self.elapsed = transient, elapsed
+
+
+def _unavailable(message, started, **fields):
+    return ModelUnavailable(message, elapsed=time.monotonic() - started, **fields)
 
 
 @dataclass(frozen=True)
@@ -152,6 +168,7 @@ class DirectModel:
                 "Content-Type": "application/json",
             },
         )
+        started = time.monotonic()
         try:
             with self.opener.open(req, timeout=self.timeout) as response:
                 raw = response.read(65537)
@@ -166,7 +183,33 @@ class DirectModel:
             else:
                 value = json.loads(message["content"])
             return validate_intent(value)
-        except (error.URLError, OSError, ValueError, KeyError, IndexError, TypeError):
-            raise ModelUnavailable(
-                "Bot model unavailable or invalid response"
+        except error.HTTPError as exc:
+            exc.close()
+            raise _unavailable(
+                "model http error",
+                started,
+                reason="http",
+                status=exc.code,
+                transient=exc.code in (408, 425, 429) or exc.code >= 500,
             ) from None
+        except error.URLError as exc:
+            timed_out = isinstance(exc.reason, TimeoutError)
+            raise _unavailable(
+                "model timeout" if timed_out else "model connection failed",
+                started,
+                reason="timeout" if timed_out else "connection",
+                transient=True,
+            ) from None
+        except TimeoutError:
+            raise _unavailable(
+                "model timeout", started, reason="timeout", transient=True
+            ) from None
+        except OSError:
+            raise _unavailable(
+                "model connection failed", started, reason="connection", transient=True
+            ) from None
+        except ModelUnavailable as exc:
+            exc.elapsed = time.monotonic() - started
+            raise
+        except (ValueError, KeyError, IndexError, TypeError):
+            raise _unavailable("invalid model response", started) from None

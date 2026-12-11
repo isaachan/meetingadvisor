@@ -6,7 +6,7 @@ import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib import request
+from urllib import error, request
 
 from bot.model import DirectModel, ModelUnavailable, validate_intent
 from bot.runtime import DialogueStore
@@ -129,5 +129,65 @@ class DirectModelTests(unittest.TestCase):
             {"action": "explain", "reply": "x", "topic": "coding"},
             {"action": "meetings", "reply": "x", "start_after": "yesterday"},
         ):
-            with self.assertRaises(ModelUnavailable):
+            with self.assertRaises(ModelUnavailable) as caught:
                 validate_intent(value)
+            self.assertEqual(caught.exception.reason, "invalid_response")
+
+    def _model_against(self, status, body=b"{}"):
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return DirectModel(
+            f"http://127.0.0.1:{server.server_port}/v1",
+            "test-model",
+            "secret",
+            opener=request.build_opener(request.ProxyHandler({})),
+        )
+
+    def test_5xx_is_a_transient_http_failure_with_status(self):
+        model = self._model_against(503)
+        with self.assertRaises(ModelUnavailable) as caught:
+            model.plan("hi", [], {}, now="2026-11-30T12:00:00+08:00")
+        exc = caught.exception
+        self.assertEqual((exc.reason, exc.status, exc.transient), ("http", 503, True))
+
+    def test_4xx_configuration_error_is_not_transient(self):
+        model = self._model_against(401)
+        with self.assertRaises(ModelUnavailable) as caught:
+            model.plan("hi", [], {}, now="2026-11-30T12:00:00+08:00")
+        exc = caught.exception
+        self.assertEqual((exc.reason, exc.status, exc.transient), ("http", 401, False))
+
+    def test_timeout_is_reported_as_a_transient_timeout(self):
+        class TimeoutOpener:
+            def open(self, req, *, timeout):
+                raise error.URLError(TimeoutError())
+
+        model = DirectModel(
+            "http://127.0.0.1:1/v1", "test-model", "secret", opener=TimeoutOpener()
+        )
+        with self.assertRaises(ModelUnavailable) as caught:
+            model.plan("hi", [], {}, now="2026-11-30T12:00:00+08:00")
+        exc = caught.exception
+        self.assertEqual((exc.reason, exc.transient), ("timeout", True))
+
+    def test_non_json_body_is_an_invalid_response(self):
+        model = self._model_against(200, b"not json")
+        with self.assertRaises(ModelUnavailable) as caught:
+            model.plan("hi", [], {}, now="2026-11-30T12:00:00+08:00")
+        exc = caught.exception
+        self.assertEqual((exc.reason, exc.transient), ("invalid_response", False))
