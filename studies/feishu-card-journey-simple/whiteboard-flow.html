@@ -19,6 +19,10 @@
     #simple-bot-flow button:disabled { cursor:default; opacity:.55; }
     #simple-bot-flow button:focus-visible { outline:2px solid var(--brand); outline-offset:3px; }
     #simple-bot-flow .stack { display:grid; gap:8px; }
+    #simple-bot-flow .auth-row { display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px; align-items:center; }
+    #simple-bot-flow .auth-flag { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; font-size:12px; }
+    #simple-bot-flow .auth-flag::before { content:""; width:10px; height:10px; flex-shrink:0; border-radius:50%; background:light-dark(#c63d3d,#ff9292); }
+    #simple-bot-flow .auth-flag[data-opened="true"]::before { background:light-dark(#218044,#83da9a); }
     #simple-bot-flow .states { display:flex; flex-wrap:wrap; gap:6px 12px; border-top:1px solid var(--line); padding-top:10px; font-size:12px; }
     #simple-bot-flow .sub { font-size:12px; }
     #simple-bot-flow .cue { margin-top:7px; font-size:12px; }
@@ -52,7 +56,11 @@
     <section class="plate b" data-node="B">
       <div class="caption"><h2>B · 授权中心</h2><small>飞书卡片</small></div>
       <div class="sketch"><header>开通会参谋</header><div class="contents">
-        <div class="stack"><button data-command="oauth" data-provider="oauth">开通飞书</button><button data-command="jira" data-provider="jira">开通 Jira</button><button data-command="nsdp" data-provider="nsdp">开通 NSDP（可选）</button></div>
+        <div class="stack" aria-live="polite">
+          <div class="auth-row"><span class="auth-flag" data-auth-flag="oauth" data-opened="false">未开通</span><button data-command="oauth" data-provider="oauth">开通飞书</button></div>
+          <div class="auth-row"><span class="auth-flag" data-auth-flag="jira" data-opened="false">未开通</span><button data-command="jira" data-provider="jira">开通 Jira</button></div>
+          <div class="auth-row"><span class="auth-flag" data-auth-flag="nsdp" data-opened="false">未开通</span><button data-command="nsdp" data-provider="nsdp">开通 NSDP（可选）</button></div>
+        </div>
         <p class="sub">飞书和 Jira 必需，NSDP 可选。</p>
         <button class="main" data-command="continue">继续</button>
         <p class="sub" data-validation role="status">点击「继续」检查最新授权状态。</p>
@@ -123,7 +131,12 @@
     const q = selector => root.querySelector(selector);
     function render() {
       const names = { oauth: '飞书', jira: 'Jira', nsdp: 'NSDP' };
-      for (const provider of Object.keys(names)) q(`[data-provider="${provider}"]`).textContent = `${state.auth[provider] ? '已开通 · ' : ''}开通${names[provider]}${provider === 'nsdp' ? '（可选）' : ''}`;
+      for (const provider of Object.keys(names)) {
+        const flag = q(`[data-auth-flag="${provider}"]`);
+        flag.textContent = state.auth[provider] ? '已开通' : '未开通';
+        flag.dataset.opened = String(Boolean(state.auth[provider]));
+        flag.setAttribute('aria-label', `${names[provider]}：${flag.textContent}`);
+      }
       q('[data-status="A"]').textContent = Object.keys(names).map(p => `${state.auth[p] ? '✓' : '○'} ${p === 'oauth' ? 'OAuth' : names[p]}${p === 'nsdp' ? '（可选）' : ''}`).join('　');
       const missing = ['oauth','jira'].filter(p => !state.auth[p]);
       q('[data-validation]').textContent = missing.length ? `尚缺：${missing.map(p => names[p]).join('、')}。` : '必需项已齐备，可以继续。';
