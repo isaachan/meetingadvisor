@@ -37,7 +37,10 @@ class SupervisorDialogueTests(unittest.TestCase):
         self.assertFalse(self.transport.replies)
 
     def test_supervisor_selection_does_not_add_buttons_to_normal_list(self):
+        self.advisor.meetings[0]['title'] = ' NT3 DPM weekly Meeting '
         special = self.say(Intent('supervisor_join'))
+        self.assertEqual(special.view['items'][0]['text'].splitlines()[0],
+                         '[Supervisor] **NT3 DPM weekly Meeting**')
         self.assertEqual(special.view['items'][0]['actions'][0]['action'], 'supervisor_join')
         ordinary = self.say(Intent('meetings'))
         self.assertEqual(ordinary.view['items'][0]['actions'][0]['action'], 'join')

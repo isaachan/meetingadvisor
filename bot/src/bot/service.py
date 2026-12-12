@@ -14,7 +14,8 @@ from .commands import CommandError, parse_meeting_reference
 from meeting_shared.jsonlog import log_context
 from .model import ModelUnavailable
 from . import onboarding
-from .render import DeliveryRejected, OutboundMessage, escape_md, meeting_header
+from .render import (DeliveryRejected, OutboundMessage, escape_md, meeting_header,
+                     normalize_meeting_title)
 from .runtime import DialogueStore, ExpiredAction
 from . import supervisor_mode
 
@@ -479,8 +480,9 @@ class BotService:
                 allowed = ["join"]
             else:
                 allowed = ["subscribe"]
+            label = normalize_meeting_title(row["title"]) or f"会议 {row['meeting_no']}"
             text = (
-                f"**{escape_md(row['title'])}**\n"
+                f"**{escape_md(label)}**\n"
                 f"{start:%m-%d %H:%M}–{end:%m-%d %H:%M} · 会议号 {row['meeting_no']}\n"
                 + ("进行中 · " if row.get("in_progress") else "")
                 + ("你是组织者" if row.get("is_organizer") else "非组织者")

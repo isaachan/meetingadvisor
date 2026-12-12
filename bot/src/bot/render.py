@@ -37,9 +37,14 @@ def escape_md(text: str) -> str:
     return _MD_SPECIAL.sub(r"\\\1", text)
 
 
+def normalize_meeting_title(title) -> str:
+    """Normalize display whitespace without changing the source meeting title."""
+    return " ".join((title or "").split())
+
+
 def meeting_header(title, meeting_no, *, markdown=True) -> str:
     """One-line meeting label for outbound replies: ``标题（会议号 …）``."""
-    label = " ".join((title or "").split())
+    label = normalize_meeting_title(title)
     if not label:
         return f"会议 {meeting_no}"
     if not markdown:

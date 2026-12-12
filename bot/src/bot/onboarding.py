@@ -3,11 +3,22 @@
 from .cards import action, navigation, view
 
 INTRO_TITLE = "你好，我是会参谋"
+INTRO_VALUE = "会参谋结合实时讨论和会议材料，及时提供建议，帮助你发现问题、做出决策。"
+CLIENT_REQUIREMENTS = (
+    "使用组织者功能需要 MeetingAdvisor 客户端。"
+    "客户端支持 Windows 和 macOS，不支持移动设备。"
+)
+DOWNLOAD_LINK = "[下载 MeetingAdvisor 客户端](http://meetingadvisor.nioint.com/#download)"
+USAGE_STEPS = (
+    "只需2步，开启会参谋：\n"
+    "1. 打开 MeetingAdvisor 客户端；\n"
+    "2. 在会议列表中选择“上线”。"
+)
 INTRO_TEXT = "\n\n".join([
-    "会议进行时，我会把相关建议发送到你的飞书私聊。",
-    "[官网 · 下载与使用说明](https://meetingadvisor.nioint.com)",
-    "**上线采集声音仅限 laptop（macOS / Windows 电脑端）。**"
-    "请使用会参谋桌面客户端连接会议；手机可以接收消息、完成授权和管理订阅。",
+    INTRO_VALUE, DOWNLOAD_LINK, CLIENT_REQUIREMENTS,
+])
+HOME_TEXT = "\n\n".join([
+    INTRO_VALUE, USAGE_STEPS, CLIENT_REQUIREMENTS + "\n" + DOWNLOAD_LINK,
 ])
 
 
@@ -17,7 +28,7 @@ def ready(configured):
 
 def home(configured):
     if ready(configured):
-        return view(INTRO_TITLE, INTRO_TEXT, actions=navigation())
+        return view(INTRO_TITLE, HOME_TEXT, actions=navigation())
     flags = "　".join(f"{'🟢' if configured[p] else '🔴'} {label}"
                      for p, label in (("feishu", "OAuth"), ("jira", "Jira"), ("nsdp", "NSDP（可选）")))
     return view(INTRO_TITLE, INTRO_TEXT, actions=[action("开通会参谋", "credentials", primary=True)], footer=flags)

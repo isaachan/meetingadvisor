@@ -3,7 +3,7 @@ import datetime
 from zoneinfo import ZoneInfo
 
 from .cards import action, navigation, view
-from .render import escape_md, meeting_header
+from .render import escape_md, meeting_header, normalize_meeting_title
 
 JOIN = "supervisor_join"
 END = "supervisor_end"
@@ -38,7 +38,8 @@ def meetings(service, task, args):
     for row in rows[page * 5:(page + 1) * 5]:
         arguments = {"meeting_no": row["meeting_no"], "instance_key": row.get("instance_key")}
         start = datetime.datetime.fromtimestamp(row["start_ts"], ZoneInfo("Asia/Shanghai"))
-        items.append({"text": f"[Supervisor] **{escape_md(row['title'])}**\n"
+        label = normalize_meeting_title(row["title"]) or f"会议 {row['meeting_no']}"
+        items.append({"text": f"[Supervisor] **{escape_md(label)}**\n"
                               f"{start:%m-%d %H:%M} · 会议号 {row['meeting_no']}",
                       "is_supervisor_session": True,
                       "actions": [action("Supervisor 上线", JOIN, arguments)]})

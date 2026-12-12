@@ -1,5 +1,7 @@
 # 待办
 
+- [x] **T66 · A/D 卡片文案与会议标题排版修正**（2026-12-12 本地完成，bot 0.1.16，未部署）：A/D 共用业务价值、平台说明与 `http://meetingadvisor.nioint.com/#download` 下载链接，移除旧说明中的粗体标记；D 使用用户确认的两步介绍、标点和顺序，A 不显示步骤。普通／Supervisor 会议列表展示标题前清理首尾空白、归一换行，再转义并加粗，原始标题与操作绑定不变；状态消息复用同一清理函数。Bot 112 项通过；全部非 integration 回归为 14 组 Python 1045 项、前端 19 项，无失败（5 项环境跳过），Ruff/Pyright 与 diff 检查通过。按本轮用户要求未运行 integration；未做真实飞书客户端走查。已检查并共享文案／标题清理逻辑，无进一步重构必要；日志见本地 `/tmp/t66-unit-suite/`。
+
 - [x] **T65 · Bot 交互卡片有效期由 10 分钟改为 2 小时**（2026-12-12 完成）：`DialogueStore.save_card` 默认 `ttl` 从 600 改为 7200 秒，调用处未传 `ttl` 故全局生效；卡片记录兜底清理窗口（`runtime.py:158` 的 24 小时）不变。仅代码常量变更，无需迁移。
 - [x] **T64 · Jira / NSDP token 管理拆页**（2026-12-12 本地完成，未部署）：分别展示单项凭据页面，短期链接绑定 provider；同步 Bot、被动补交、prompt-studio 与测试床，保留 `/credentials/manage` 公共路径，无需新增反代配置。实施与验收见 [CREDENTIALS_PROVIDER_PAGES.md](docs/plans/CREDENTIALS_PROVIDER_PAGES.md)。
 

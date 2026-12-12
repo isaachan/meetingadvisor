@@ -2,7 +2,7 @@
 
 交付入口按 [T63 A–E 方案](BOT_DELIVERY_A_E.md) 和[示意图](../../studies/feishu-card-journey-simple/whiteboard-flow.html)实现。
 
-A/D 是统一兜底：首页只依据 OAuth 与 Jira 是否齐备选择，NSDP 可选。缺任一必需项时，所有文本直接回 A（自我介绍、官网、only laptop、「开通会参谋」、三项状态）；齐备后，无明确业务意图或模型不可用时回 D（三个入口：会议列表、当前状态、授权中心）。明确自然语言业务指令保留有限模型理解，不提供通用聊天、会议内容问答或 Jira／版本查询。
+A/D 是统一兜底：首页只依据 OAuth 与 Jira 是否齐备选择，NSDP 可选。缺任一必需项时，所有文本直接回 A（业务价值介绍、客户端 HTTP 下载链接、组织者需要 Windows/macOS 客户端且不支持移动设备的说明、「开通会参谋」、三项状态）；齐备后，无明确业务意图或模型不可用时回 D（额外展示「打开 MeetingAdvisor 客户端 → 在会议列表中选择上线」两步介绍，平台说明后附下载链接，三个入口：会议列表、当前状态、授权中心）。下载 URL 固定为 `http://meetingadvisor.nioint.com/#download`。明确自然语言业务指令保留有限模型理解，不提供通用聊天、会议内容问答或 Jira／版本查询。
 
 B 授权中心通过 advisor 读取 auth 的真实状态，三项按钮左侧红绿灯与按钮分离。OAuth 使用独立授权页，Jira/NSDP 分别使用独立凭据管理页（C，T64），链接绑定对应 provider。「继续」重新检查，齐备回 D，否则重新显示 B；没有保留或重放旧入会意图。NSDP 可跳过，订阅者也统一要求 OAuth＋Jira。Bot 不接收 token，短期页面链接不进入模型历史或候选快照。
 

@@ -193,6 +193,27 @@ class BotServiceTests(unittest.TestCase):
         snapshot = self.store.context(self.bot.scope("ou_A"))[1]
         self.assertEqual(snapshot["items"][0]["allowed"], ["subscribe"])
 
+    def test_meeting_title_whitespace_is_normalized_before_bold_and_escaping(self):
+        from bot.render import render
+        cases = [
+            (" NT3 DPM weekly Meeting", "NT3 DPM weekly Meeting"),
+            ("\u3000NT3 DPM weekly Meeting\u00a0", "NT3 DPM weekly Meeting"),
+            ("\tNT3\nDPM  weekly Meeting\r\n", "NT3 DPM weekly Meeting"),
+            (" Q3 *预算* [草案] ", r"Q3 \*预算\* \[草案\]"),
+            ("   ", "会议 123456789"),
+        ]
+        for original, expected in cases:
+            with self.subTest(title=original):
+                self.advisor.meetings[0]["title"] = original
+                card = self.say()
+                rendered = render(card)
+                row = next(e for e in rendered.content["body"]["elements"] if e["tag"] == "column_set")
+                text = row["columns"][0]["elements"][0]["content"]
+                self.assertEqual(text.splitlines()[0], "**" + expected + "**")
+                self.assertEqual(self.advisor.meetings[0]["title"], original)
+                self.assertEqual(card.view["items"][0]["actions"][0]["arguments"],
+                                 {"meeting_no": "123456789", "instance_key": "occurrence-0"})
+
     def test_non_organizer_own_session_shows_only_end(self):
         self.advisor.meetings[0]["is_organizer"] = False
         self.advisor.sessions = [
@@ -530,7 +551,7 @@ class BotServiceTests(unittest.TestCase):
         with self.assertLogs("bot.service", level="WARNING") as logs:
             message = self.say("hi")
         self.assertEqual(len(self.model.calls), 2)
-        self.assertIn("会议进行时", str(message))
+        self.assertIn("只需2步，开启会参谋：", str(message))
         self.assertTrue(any("attempt=1" in line for line in logs.output))
 
     def test_non_transient_model_failure_is_not_retried(self):
@@ -540,7 +561,7 @@ class BotServiceTests(unittest.TestCase):
         with self.assertLogs("bot.service", level="WARNING"):
             message = self.say("hi")
         self.assertEqual(len(self.model.calls), 1)
-        self.assertIn("会议进行时", str(message))
+        self.assertIn("只需2步，开启会参谋：", str(message))
 
     def test_consecutive_transient_failures_stop_after_two_attempts(self):
         self.model.intent = [
@@ -550,7 +571,7 @@ class BotServiceTests(unittest.TestCase):
         with self.assertLogs("bot.service", level="WARNING") as logs:
             message = self.say("hi")
         self.assertEqual(len(self.model.calls), 2)
-        self.assertIn("会议进行时", str(message))
+        self.assertIn("只需2步，开启会参谋：", str(message))
         self.assertEqual(
             sum("bot model call failed" in line for line in logs.output), 2
         )
@@ -580,11 +601,30 @@ class BotServiceTests(unittest.TestCase):
             for text in ["随便说话", "状态", "上线 123456789", "授权中心"]:
                 card = self.say(text)
                 self.assertEqual([a["label"] for a in card.view["actions"]], ["开通会参谋"])
-                self.assertIn("官网", card.view["text"])
-                self.assertIn("laptop", card.view["text"])
+                self.assertIn("下载 MeetingAdvisor 客户端", card.view["text"])
+                self.assertIn("Windows 和 macOS", card.view["text"])
                 self.assertIn("OAuth", card.view["footer"])
         self.assertEqual(self.model.calls, [])
         self.assertEqual(self.advisor.calls, [])
+
+    def test_home_cards_render_http_download_link_and_steps_only_on_D(self):
+        from bot.render import render
+        self.model.intent = Intent("out_of_scope")
+        for ready in (False, True):
+            with self.subTest(ready=ready):
+                self.advisor.configured["jira"] = ready
+                card = self.say("你好")
+                text = render(card).content["body"]["elements"][0]["content"]
+                self.assertIn("[下载 MeetingAdvisor 客户端](http://meetingadvisor.nioint.com/#download)", text)
+                self.assertIn("使用组织者功能需要 MeetingAdvisor 客户端。", text)
+                self.assertNotIn("**", text)
+                self.assertNotIn("https://meetingadvisor.nioint.com", text)
+                self.assertEqual("只需2步，开启会参谋：" in text, ready)
+                self.assertEqual("1. 打开 MeetingAdvisor 客户端；" in text, ready)
+                self.assertEqual("2. 在会议列表中选择“上线”。" in text, ready)
+                if ready:
+                    self.assertLess(text.index("只需2步"), text.index("使用组织者功能"))
+                    self.assertLess(text.index("不支持移动设备。"), text.index("[下载"))
 
     def test_open_B_and_continue_recheck_missing_items_then_reach_D_without_NSdp(self):
         self.advisor.configured = {"feishu": False, "jira": False, "nsdp": False}
@@ -832,7 +872,7 @@ class BotServiceTests(unittest.TestCase):
         )
         message = self.say("如何订阅")
         self.assertEqual(message.msg_format, "markdown")
-        self.assertIn("会议进行时", message.view["text"])
+        self.assertIn("只需2步，开启会参谋：", message.view["text"])
         self.assertNotIn("**说明**", message.view["text"])
 
     def test_plain_message_sends_text_and_persists_no_card(self):
