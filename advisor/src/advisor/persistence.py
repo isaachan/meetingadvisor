@@ -527,6 +527,13 @@ class SessionRepository:
             + ('AND is_supervisor_session=0 ' if normal_only else '')
             + 'ORDER BY started_at DESC', (meeting_no,))]
 
+    def active_normal_occurrences(self) -> list[dict]:
+        """Occurrence + phase for every active normal-mode session."""
+        return [dict(row) for row in self.connection.execute(
+            "SELECT meeting_no,meeting_instance_key,phase FROM sessions "
+            "WHERE phase IN ('running','paused','draining') "
+            "AND is_supervisor_session=0")]
+
 
 class ReplyOutboxRepository:
     def __init__(self, connection: sqlite3.Connection, checkpoint: FaultHook):

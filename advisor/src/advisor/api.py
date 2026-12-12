@@ -212,9 +212,35 @@ class AdvisorApi:
         except AuthUnavailable:
             raise ApiError(409, 'auth_unavailable', 'auth node unreachable') from None
         try:
-            return self.calendar.list_meetings(owner)
+            result = self.calendar.list_meetings(owner)
         except CalendarError as exc:
             raise ApiError(409, exc.code, 'calendar read failed') from None
+        self._attach_advisor_phase(result)
+        return result
+
+    def _attach_advisor_phase(self, result):
+        """Mark each occurrence with its active normal-mode session phase."""
+        by_instance, by_start = {}, {}
+        for session in self.store.active_normal_occurrences():
+            phase = session['phase']
+            instance_key = session.get('meeting_instance_key')
+            if instance_key:
+                by_instance[instance_key] = phase
+            parts = (instance_key or '').split('|')
+            if len(parts) == 3:
+                try:
+                    by_start[(session['meeting_no'], int(parts[-1]))] = phase
+                except ValueError:
+                    pass
+        for row in result.get('meetings', []):
+            phase = by_instance.get(row.get('instance_key'))
+            if phase is None:
+                try:
+                    started = int(row.get('start_ts', 0))
+                except (TypeError, ValueError):
+                    started = 0
+                phase = by_start.get((row.get('meeting_no'), started))
+            row['advisor_phase'] = phase
 
     def credentials_manage_link(self, owner, provider):
         """Mint a short-lived link to the selected provider's credential page."""

@@ -2,6 +2,8 @@
 
 # Advisor 内部 API 契约（bot ↔ advisor）
 
+> **v2.23（2026-12-12，T68）**：`GET /meetings` 每场追加 `advisor_phase`（`running|paused|draining|null`，仅正常模式会话）：按会话实例键优先、`meeting_no + occurrence start_ts` 回退匹配当前场次。Bot 用它在会议列表隐藏未上线会议的「订阅」入口，避免点击后才报 `not_found`。忽略该字段的消费端不受影响。
+
 > **v2.22（2026-12-12，T64）**：授权中心改为返回 `authorize_url`、`jira_manage_url`、`nsdp_manage_url`；后两项是独立且绑定 provider 的凭据页面链接。主动签发接口新增必填 provider，缺 Jira 与会中重新授权也签发对应 provider 页面。详见 §13 与 CONTRACT_AUTH §10。
 
 > **v2.21（2026-12-12，T63）**：新增 Bot 交付接口，详见下方 §13；`GET /subscriptions` 的每项追加 `instance_key`、`owner_open_id`、`owner_name`，供列表订阅态和 E 负责人展示；`GET /sessions/{id}/status` 的订阅者追加可空 `subscriber_name`。姓名读取失败回退 ID，不改变审批权限、订阅状态或会话过滤。
@@ -140,10 +142,12 @@
 ```json
 {"now": 1762800000, "meetings": [{"meeting_no": "123456789", "title": "周会",
   "start_ts": 1762801200, "end_ts": 1762804800,
-  "is_organizer": true, "in_progress": false}]}
+  "is_organizer": true, "in_progress": false,
+  "advisor_phase": "running"}]}
 ```
 
 - 时间窗：[now−30min, now+7d]，按 start 升序，至多 10 条；`meeting_no` 取自事件 `vchat.meeting_url`，无视频链接的事件为 `null`。循环日程按展开后的 occurrence 列出（v2.4，master 的第一场时间不再直接作为列表时间）。
+- `advisor_phase`（v2.23）：当前场次正常模式会参谋会话的 phase，`running`/`paused` 可订阅，`draining` 正在停止，`null` 表示尚未开启；Supervisor 会话不计入。匹配优先用 `instance_key`，跨账号事件 id 不同时回退到 `meeting_no + start_ts`。
 - 凭据缺失/失效 → 409 `authorization_required`（附 `authorize_url`，intent=`list:meetings`），与入会同门。
 - 只读，不建会话、不进模型上下文。
 

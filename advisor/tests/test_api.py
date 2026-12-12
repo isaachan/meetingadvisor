@@ -978,6 +978,29 @@ class MeetingsApiTests(ApiBase):
         status, body = self.get('/meetings?owner_open_id=ou_A')
         self.assertEqual(status, 200)
         self.assertEqual(body['meetings'][0]['meeting_no'], '123456789')
+        self.assertIsNone(body['meetings'][0]['advisor_phase'])
+
+    def test_meetings_report_running_advisor_phase_after_join(self):
+        self.join()
+        status, body = self.get('/meetings?owner_open_id=ou_A')
+        self.assertEqual(status, 200)
+        self.assertEqual(body['meetings'][0]['advisor_phase'], 'running')
+
+    def test_meetings_match_occurrence_by_start_when_instance_keys_differ(self):
+        self.join()
+        list_meetings = self.calendar.list_meetings
+
+        def cross_account_list(owner_open_id, **kwargs):
+            result = list_meetings(owner_open_id, **kwargs)
+            row = result['meetings'][0]
+            row['instance_key'] = '123456789|other_cal/other_evt|1762800000'
+            row['start_ts'] = 1762800000
+            return result
+
+        self.calendar.list_meetings = cross_account_list
+        status, body = self.get('/meetings?owner_open_id=ou_A')
+        self.assertEqual(status, 200)
+        self.assertEqual(body['meetings'][0]['advisor_phase'], 'running')
 
     def test_meetings_require_owner(self):
         try:

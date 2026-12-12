@@ -777,6 +777,10 @@ class SessionStore:
         """S3 目标解析：同号全部 running/paused 会话（>1 个时上层报 meeting_ambiguous）。"""
         return self.sessions.by_meeting_no(meeting_no, normal_only=normal_only)
 
+    @_locked
+    def active_normal_occurrences(self):
+        return self.sessions.active_normal_occurrences()
+
     # -- session claims (STATE_MACHINES v2 §0) ------------------------------
 
     @_locked

@@ -479,8 +479,18 @@ class BotService:
                 phase_note = "\n订阅：" + STATES[sub["state"]]
             elif row.get("is_organizer"):
                 allowed = ["join"]
-            else:
+            elif "advisor_phase" not in row:
+                # Older advisor: keep the previous list behavior during rollout.
                 allowed = ["subscribe"]
+            else:
+                advisor_phase = row.get("advisor_phase")
+                if advisor_phase in ("running", "paused"):
+                    allowed = ["subscribe"]
+                else:
+                    allowed = []
+                phase_note = "\n会参谋：" + (
+                    PHASES.get(advisor_phase) or "未上线"
+                )
             label = normalize_meeting_title(row["title"]) or f"会议 {row['meeting_no']}"
             text = (
                 f"**{escape_md(label)}**\n"

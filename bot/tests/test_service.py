@@ -181,17 +181,36 @@ class BotServiceTests(unittest.TestCase):
             "occurrence-5",
         )
 
-    def test_non_organizer_meeting_shows_only_subscribe(self):
+    def test_non_organizer_active_meeting_shows_only_subscribe(self):
         self.advisor.meetings[0]["is_organizer"] = False
+        self.advisor.meetings[0]["advisor_phase"] = "running"
         message = self.say()
         item = message.view["items"][0]
         self.assertEqual([a["label"] for a in item["actions"]], ["订阅"])
+        self.assertIn("会参谋：进行中", item["text"])
         self.assertEqual(
             item["actions"][0]["arguments"],
             {"meeting_no": "123456789", "instance_key": "occurrence-0"},
         )
         snapshot = self.store.context(self.bot.scope("ou_A"))[1]
         self.assertEqual(snapshot["items"][0]["allowed"], ["subscribe"])
+
+    def test_non_organizer_meeting_without_advisor_session_hides_subscribe(self):
+        for phase, note in ((None, "会参谋：未上线"), ("draining", "会参谋：正在停止")):
+            with self.subTest(phase=phase):
+                self.advisor.meetings[0]["is_organizer"] = False
+                self.advisor.meetings[0]["advisor_phase"] = phase
+                item = self.say().view["items"][0]
+                self.assertEqual(item["actions"], [])
+                self.assertIn(note, item["text"])
+                snapshot = self.store.context(self.bot.scope("ou_A"))[1]
+                self.assertEqual(snapshot["items"][0]["allowed"], [])
+
+    def test_non_organizer_meeting_without_advisor_phase_keeps_subscribe(self):
+        self.advisor.meetings[0]["is_organizer"] = False
+        self.advisor.meetings[0].pop("advisor_phase", None)
+        item = self.say().view["items"][0]
+        self.assertEqual([a["label"] for a in item["actions"]], ["订阅"])
 
     def test_meeting_title_whitespace_is_normalized_before_bold_and_escaping(self):
         from bot.render import render
