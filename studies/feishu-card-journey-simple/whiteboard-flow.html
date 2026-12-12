@@ -1,0 +1,175 @@
+<div id="simple-bot-flow">
+  <style>
+    #simple-bot-flow { --paper:light-dark(#fff,#202124); --ink:light-dark(#26313e,#e6e8ed); --line:light-dark(#b6bdc6,#666e79); --soft:light-dark(#f5f7fa,#2b2e34); --brand:light-dark(#245fce,#a6c4ff); color:var(--ink); font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; }
+    #simple-bot-flow * { box-sizing:border-box; }
+    #simple-bot-flow h2,#simple-bot-flow h3,#simple-bot-flow p { margin:0; font-size:inherit; font-weight:400; }
+    #simple-bot-flow h3 { font-weight:500; }
+    #simple-bot-flow .route { display:flex; flex-wrap:wrap; gap:8px 24px; margin-bottom:20px; padding-right:92px; }
+    #simple-bot-flow .board { position:relative; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:62px 32px; }
+    #simple-bot-flow .plate { position:relative; min-width:0; z-index:1; }
+    #simple-bot-flow .caption { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px; }
+    #simple-bot-flow .caption small { font-size:12px; }
+    #simple-bot-flow .sketch { background:var(--paper); border:1px solid var(--line); border-radius:4px 6px 3px 5px; overflow:hidden; }
+    #simple-bot-flow .sketch header { background:var(--soft); padding:9px 12px; border-bottom:1px solid var(--line); font-weight:500; }
+    #simple-bot-flow .contents { display:grid; gap:12px; padding:14px; }
+    #simple-bot-flow .intro { display:grid; gap:6px; }
+    #simple-bot-flow a { color:var(--brand); }
+    #simple-bot-flow button { font:inherit; color:var(--ink); background:var(--paper); border:1px solid var(--line); border-radius:4px; padding:6px 10px; cursor:pointer; }
+    #simple-bot-flow button.main { background:var(--soft); font-weight:500; }
+    #simple-bot-flow button:disabled { cursor:default; opacity:.55; }
+    #simple-bot-flow button:focus-visible { outline:2px solid var(--brand); outline-offset:3px; }
+    #simple-bot-flow .stack { display:grid; gap:8px; }
+    #simple-bot-flow .states { display:flex; flex-wrap:wrap; gap:6px 12px; border-top:1px solid var(--line); padding-top:10px; font-size:12px; }
+    #simple-bot-flow .sub { font-size:12px; }
+    #simple-bot-flow .cue { margin-top:7px; font-size:12px; }
+    #simple-bot-flow .field { border-bottom:1px solid var(--line); padding:8px 0; }
+    #simple-bot-flow .d { grid-column:1; }
+    #simple-bot-flow .e { grid-column:2 / 4; }
+    #simple-bot-flow .m { grid-column:1 / 4; }
+    #simple-bot-flow .row { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+    #simple-bot-flow .actions { display:flex; gap:6px; flex-wrap:wrap; }
+    #simple-bot-flow .split { display:grid; grid-template-columns:1fr 1fr; gap:22px; }
+    #simple-bot-flow .section { display:grid; align-content:start; gap:10px; }
+    #simple-bot-flow .rule { border-top:1px solid var(--line); padding-top:8px; }
+    #simple-bot-flow .connections { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; color:var(--line); z-index:0; }
+    #simple-bot-flow .current .caption { color:var(--brand); font-weight:500; }
+    #simple-bot-flow .feedback { margin-top:18px; min-height:24px; }
+    @media(max-width:640px) { #simple-bot-flow .board { grid-template-columns:1fr; gap:28px; } #simple-bot-flow .d,#simple-bot-flow .e,#simple-bot-flow .m { grid-column:auto; } #simple-bot-flow .split { grid-template-columns:1fr; gap:16px; } #simple-bot-flow .connections { display:none; } }
+    @media(pointer:coarse) { #simple-bot-flow button { min-height:44px; } }
+  </style>
+  <div class="route"><span>缺 OAuth 或 Jira：普通消息 → A</span><span>OAuth + Jira 齐备：无明确指令 → D</span></div>
+  <div class="board">
+    <svg class="connections" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2"><defs><marker id="simple-flow-head" orient="auto" markerUnits="userSpaceOnUse" refX="7" refY="4" markerWidth="8" markerHeight="8"><path d="M1 1L7 4 1 7" fill="none"/></marker></defs><path data-edge="ab" marker-end="url(#simple-flow-head)"/><path data-edge="bc" marker-end="url(#simple-flow-head)"/><path data-edge="bd" marker-end="url(#simple-flow-head)"/><path data-edge="de" marker-end="url(#simple-flow-head)"/></svg>
+    <section class="plate a current" data-node="A">
+      <div class="caption"><h2>A · 未开通入口</h2><small>飞书卡片</small></div>
+      <div class="sketch"><header>你好，我是会参谋</header><div class="contents">
+        <div class="intro"><p>会议进行时，我会把相关建议发到你的飞书私聊。</p><a href="https://meetingadvisor.nioint.com" target="_blank" rel="noopener noreferrer">官网 · 下载与使用说明</a><p class="sub">上线采集声音仅限电脑（only laptop）<br>请使用桌面客户端连接会议。</p></div>
+        <button class="main" data-command="open">开通会参谋</button>
+        <div class="states" data-status="A">○ OAuth　○ Jira　○ NSDP（可选）</div>
+      </div></div>
+      <p class="cue">缺任一必需项，普通消息回到这里。</p>
+    </section>
+    <section class="plate b" data-node="B">
+      <div class="caption"><h2>B · 授权中心</h2><small>飞书卡片</small></div>
+      <div class="sketch"><header>开通会参谋</header><div class="contents">
+        <div class="stack"><button data-command="oauth" data-provider="oauth">开通飞书</button><button data-command="jira" data-provider="jira">开通 Jira</button><button data-command="nsdp" data-provider="nsdp">开通 NSDP（可选）</button></div>
+        <p class="sub">飞书和 Jira 必需，NSDP 可选。</p>
+        <button class="main" data-command="continue">继续</button>
+        <p class="sub" data-validation role="status">点击「继续」检查最新授权状态。</p>
+      </div></div>
+      <p class="cue">两项齐备进入 D；缺失则留在 B。</p>
+    </section>
+    <section class="plate c" data-node="C">
+      <div class="caption"><h2>C · 授权／凭据页面</h2><small>普通网页</small></div>
+      <div class="sketch"><header data-web-title>飞书 / Jira / NSDP</header><div class="contents">
+        <p data-web-description>飞书进入 OAuth 页面；Jira、NSDP 进入 auth 凭据管理页面。</p>
+        <div class="field" data-web-field>授权确认 / Token 输入框</div>
+        <button class="main" data-command="save" disabled>模拟授权并保存</button>
+        <button data-command="return">返回飞书</button>
+        <p class="sub" data-web-result>授权完成后回到 B，再点击「继续」。</p>
+      </div></div>
+      <p class="cue">C 返回 B；保存成功不自动上线会议。</p>
+    </section>
+    <section class="plate d" data-node="D">
+      <div class="caption"><h2>D · 已开通首页</h2><small>飞书卡片</small></div>
+      <div class="sketch"><header>你好，我是会参谋</header><div class="contents">
+        <div class="intro"><p>会议进行时，我会把相关建议发到你的飞书私聊。</p><a href="https://meetingadvisor.nioint.com" target="_blank" rel="noopener noreferrer">官网 · 下载与使用说明</a><p class="sub">上线采集声音仅限电脑（only laptop）<br>请使用桌面客户端连接会议。</p></div>
+        <div class="stack"><button class="main" data-command="meetings">会议列表</button><button data-command="status">当前状态</button><button data-command="open">授权中心</button></div>
+      </div></div>
+      <p class="cue">明确指令直接执行；普通闲聊回到 D。</p>
+    </section>
+    <section class="plate e" data-node="E">
+      <div class="caption"><h2>E · 当前状态</h2><small>飞书卡片</small></div>
+      <div class="sketch"><header>我的会参谋</header><div class="contents">
+        <div class="split">
+          <div class="section"><h3>我上线的会议</h3><div class="row"><span>项目例会</span><button data-command="offline">下线</button></div><p class="sub" data-online>本场会参谋已上线</p><div class="rule"><p>订阅者</p><p class="sub" data-existing-subscriber>张伟 · 已同意</p><div class="row"><span data-approval>王芳 · 待审批</span><div class="actions"><button data-command="approve">同意</button><button data-command="deny">拒绝</button></div></div></div></div>
+          <div class="section"><h3>我订阅的会议</h3><div class="row"><span>需求评审</span><button data-command="unsubscribe">退订</button></div><p class="sub">负责人：赵刚</p><p data-subscription>申请中 · 等待负责人同意</p></div>
+        </div>
+        <div class="row rule"><span class="sub">状态以本次查询为准</span><button data-command="status">刷新状态</button></div>
+        <p class="sub">没有上线或订阅时：显示「当前没有会议」和「会议列表」。</p>
+      </div></div>
+      <p class="cue">菜单「当前状态」或发送「状态」，重新发送最新 E。</p>
+    </section>
+    <section class="plate m" data-node="M">
+      <div class="caption"><h2>会议列表 · 延续现有交互</h2><small>飞书卡片</small></div>
+      <div class="sketch"><header>选择会议</header><div class="contents">
+        <div class="row"><span>项目例会 <span class="sub">今天 14:00–15:00 · 我是负责人</span></span><button data-command="toggle-online" data-meeting-online>下线</button></div>
+        <div class="row"><span>需求评审 <span class="sub">今天 15:00–16:00 · 负责人：赵刚</span></span><button data-command="toggle-subscription" data-meeting-subscription>撤回申请</button></div>
+      </div></div>
+      <p class="cue">上线／下线、订阅／退订；申请中可撤回。操作结果汇总到 E。</p>
+    </section>
+  </div>
+  <p class="feedback" aria-live="polite">当前：A · 可点击卡片内按钮走一遍流程。</p>
+  <script>
+    function evolve(state, command) {
+      const s = { ...state, auth: { ...state.auth } };
+      if (command === 'open' || command === 'return') s.screen = 'B';
+      if (['oauth', 'jira', 'nsdp'].includes(command)) { s.provider = command; s.saved = false; s.screen = 'C'; }
+      if (command === 'save' && s.provider) { s.auth[s.provider] = true; s.saved = true; }
+      if (command === 'continue') s.screen = s.auth.oauth && s.auth.jira ? 'D' : 'B';
+      if (command === 'meetings') s.screen = 'M';
+      if (command === 'status') s.screen = 'E';
+      if (command === 'approve' || command === 'deny') s.approval = command === 'approve' ? 'approved' : 'denied';
+      if (command === 'offline') { s.online = false; s.screen = 'E'; }
+      if (command === 'unsubscribe') s.subscription = 'none';
+      if (command === 'toggle-online') { s.online = !s.online; if (s.online) s.approval = 'requested'; s.screen = 'E'; }
+      if (command === 'toggle-subscription') { s.subscription = s.subscription === 'none' ? 'requested' : 'none'; s.screen = 'E'; }
+      return s;
+    }
+    const root = document.getElementById('simple-bot-flow');
+    let state = { auth: { oauth: false, jira: false, nsdp: false }, provider: null, saved: false, screen: 'A', online: true, subscription: 'requested', approval: 'requested' };
+    const saved = window.openai?.widgetState?.privateContent;
+    if (saved?.version === 1 && saved.state?.auth && ['A','B','C','D','E','M'].includes(saved.state.screen)) state = saved.state;
+    const q = selector => root.querySelector(selector);
+    function render() {
+      const names = { oauth: '飞书', jira: 'Jira', nsdp: 'NSDP' };
+      for (const provider of Object.keys(names)) q(`[data-provider="${provider}"]`).textContent = `${state.auth[provider] ? '已开通 · ' : ''}开通${names[provider]}${provider === 'nsdp' ? '（可选）' : ''}`;
+      q('[data-status="A"]').textContent = Object.keys(names).map(p => `${state.auth[p] ? '✓' : '○'} ${p === 'oauth' ? 'OAuth' : names[p]}${p === 'nsdp' ? '（可选）' : ''}`).join('　');
+      const missing = ['oauth','jira'].filter(p => !state.auth[p]);
+      q('[data-validation]').textContent = missing.length ? `尚缺：${missing.map(p => names[p]).join('、')}。` : '必需项已齐备，可以继续。';
+      q('[data-web-title]').textContent = state.provider ? `${names[state.provider]} · ${state.provider === 'oauth' ? 'OAuth 授权页' : 'auth 凭据管理页'}` : '飞书 / Jira / NSDP';
+      q('[data-web-description]').textContent = state.provider === 'oauth' ? '由飞书展示权限范围并确认授权。' : state.provider ? `在 auth 页面验证并保存 ${names[state.provider]} token。` : '飞书进入 OAuth 页面；Jira、NSDP 进入 auth 凭据管理页面。';
+      q('[data-web-field]').textContent = state.provider === 'oauth' ? '飞书权限确认' : 'Token 输入框（示意，不接收真实凭据）';
+      q('[data-command="save"]').disabled = !state.provider || state.saved;
+      q('[data-web-result]').textContent = state.saved ? '已完成。返回飞书，B 会展示最新状态。' : '授权完成后回到 B，再点击「继续」。';
+      root.querySelectorAll('[data-node]').forEach(el => el.classList.toggle('current', el.dataset.node === state.screen));
+      q('[data-online]').textContent = state.online ? '本场会参谋已上线' : '本场会参谋已下线';
+      q('[data-existing-subscriber]').textContent = state.online ? '张伟 · 已同意' : '张伟 · 本场已结束';
+      q('[data-command="offline"]').disabled = !state.online;
+      q('[data-approval]').textContent = `王芳 · ${!state.online ? '本场已结束' : {requested:'待审批',approved:'已同意',denied:'已拒绝'}[state.approval]}`;
+      for (const command of ['approve','deny']) q(`[data-command="${command}"]`).disabled = !state.online || state.approval !== 'requested';
+      q('[data-subscription]').textContent = state.subscription === 'requested' ? '申请中 · 等待负责人同意' : '当前未订阅';
+      q('[data-command="unsubscribe"]').disabled = state.subscription === 'none';
+      q('[data-meeting-online]').textContent = state.online ? '下线' : '上线';
+      q('[data-meeting-subscription]').textContent = state.subscription === 'requested' ? '撤回申请' : '订阅';
+      q('.feedback').textContent = `当前：${state.screen}${state.screen === 'B' && missing.length ? ' · 完成飞书和 Jira 后继续，NSDP 可跳过' : ''}`;
+    }
+    root.addEventListener('click', event => {
+      const button = event.target.closest('button[data-command]');
+      if (!button || button.disabled) return;
+      if (button.dataset.command === 'offline' || button.dataset.command === 'toggle-online' && state.online) {
+        if (!window.confirm('下线本场会参谋？飞书会议会继续。')) return;
+      }
+      state = evolve(state, button.dataset.command); render();
+      window.openai?.setWidgetState?.({ modelContent: { screen:state.screen, auth:state.auth }, privateContent: { version:1, state } })?.catch(() => {});
+    });
+    window.addEventListener('openai:set_globals', event => {
+      const value = event.detail?.globals?.widgetState?.privateContent;
+      if (value?.version === 1 && value.state?.auth) { state = value.state; render(); }
+    });
+    function connect() {
+      const board = q('.board').getBoundingClientRect();
+      const box = name => q(`[data-node="${name}"] .sketch`).getBoundingClientRect();
+      const A=box('A'),B=box('B'),C=box('C'),D=box('D'),E=box('E');
+      const x=v=>v-board.left,y=v=>v-board.top;
+      q('[data-edge="ab"]').setAttribute('d',`M${x(A.right)+7} ${y(A.top)+60}H${x(B.left)-7}`);
+      q('[data-edge="bc"]').setAttribute('d',`M${x(B.right)+7} ${y(B.top)+60}H${x(C.left)-7}`);
+      const lane=(Math.max(A.bottom,B.bottom,C.bottom)+D.top)/2;
+      q('[data-edge="bd"]').setAttribute('d',`M${x(B.left+B.width/2)} ${y(B.bottom)+7}V${y(lane)}H${x(D.left+D.width/2)}V${y(D.top)-27}`);
+      q('[data-edge="de"]').setAttribute('d',`M${x(D.right)+7} ${y(D.top)+60}H${x(E.left)-7}`);
+    }
+    render();
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(connect).observe(q('.board'));
+    connect();
+  </script>
+</div>
