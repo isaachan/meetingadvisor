@@ -22,22 +22,22 @@ class NsdpService:
     def notify_owner(self, session_id, owner_open_id, *, dedupe_s=300.0):
         """Queue the NSDP re-submission DM to the organizer via the outbox."""
         try:
-            url = self.auth.credentials_manage_url(owner_open_id)
+            url = self.auth.credentials_manage_url(owner_open_id, 'nsdp')
         except Exception:  # noqa: BLE001 - nag must never break the loop
             LOG.exception('nsdp manage-url failed for %s', owner_open_id)
             return
         self.store.insert_owner_notice(
             session_id, owner_open_id,
-            '暂时无法查询版本计划。请打开凭据管理页面更新凭据（10 分钟内有效）：\n' + url,
+            '暂时无法查询版本计划。请打开 NSDP token 管理页面更新凭据（10 分钟内有效）：\n' + url,
             now=self.clock(), dedupe_s=dedupe_s)
 
     def notify_jira_owner(self, session_id, owner_open_id, *, dedupe_s=300.0):
         try:
-            url = self.auth.credentials_manage_url(owner_open_id)
+            url = self.auth.credentials_manage_url(owner_open_id, 'jira')
         except Exception:
             LOG.exception('jira manage-url failed for %s', owner_open_id)
             return
         self.store.insert_owner_notice(
             session_id, owner_open_id,
-            '暂时无法查询 Jira。请打开凭据管理页面更新凭据（10 分钟内有效）：\n' + url,
+            '暂时无法查询 Jira。请打开 Jira PAT 管理页面更新凭据（10 分钟内有效）：\n' + url,
             now=self.clock(), dedupe_s=dedupe_s, provider='jira')

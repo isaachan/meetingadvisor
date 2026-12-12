@@ -38,10 +38,10 @@ class FakeAuth:
     def get_jira_token(self, open_id):
         return {'token': 'jira-token'}
 
-    def credentials_manage_url(self, open_id):
+    def credentials_manage_url(self, open_id, provider):
         if self.mode == 'auth_down':
             raise AuthUnavailable('test')
-        return f'https://auth.internal/credentials/manage?state={open_id}'
+        return f'https://auth.internal/credentials/manage?state={open_id}-{provider}&provider={provider}'
 
     def credential_status(self, open_id):
         if self.mode == 'auth_down':
@@ -50,7 +50,8 @@ class FakeAuth:
 
     def authorization_center(self, open_id):
         return {'authorize_url': self.authorize_url(open_id),
-                'manage_url': self.credentials_manage_url(open_id)}
+                'jira_manage_url': self.credentials_manage_url(open_id, 'jira'),
+                'nsdp_manage_url': self.credentials_manage_url(open_id, 'nsdp')}
 
     def user_profile(self, open_id):
         if self.mode == 'auth_down':
@@ -1013,7 +1014,8 @@ class CredentialsManageTests(ApiBase):
         self.assertEqual(status, 200)
         self.assertFalse(body['configured']['feishu'])
         self.assertIn('authorize_url', body)
-        self.assertIn('manage_url', body)
+        self.assertIn('provider=jira', body['jira_manage_url'])
+        self.assertIn('provider=nsdp', body['nsdp_manage_url'])
         self.assertNotIn('token', body)
 
     def test_bot_center_requires_identity_and_reports_auth_outage(self):
@@ -1022,7 +1024,7 @@ class CredentialsManageTests(ApiBase):
         self.assertEqual(self.get_error('/bot/credentials?open_id=ou_A')[1]['error']['code'], 'auth_unavailable')
 
     def test_mints_manage_link(self):
-        status, body = self.post('/credentials/manage-url', {'open_id': 'ou_A'})
+        status, body = self.post('/credentials/manage-url', {'open_id': 'ou_A', 'provider': 'jira'})
         self.assertEqual(status, 200)
         self.assertTrue(body['manage_url'].startswith(
             'https://auth.internal/credentials/manage?state='))
@@ -1031,9 +1033,14 @@ class CredentialsManageTests(ApiBase):
         status, body = self.post_error('/credentials/manage-url', {})
         self.assertEqual((status, body['error']['code']), (400, 'bad_message'))
 
+    def test_provider_required(self):
+        for provider in (None, 'other'):
+            status, body = self.post_error('/credentials/manage-url', {'open_id': 'ou_A', 'provider': provider})
+            self.assertEqual((status, body['error']['code']), (400, 'bad_message'))
+
     def test_auth_unavailable(self):
         self.auth.mode = 'auth_down'
-        status, body = self.post_error('/credentials/manage-url', {'open_id': 'ou_A'})
+        status, body = self.post_error('/credentials/manage-url', {'open_id': 'ou_A', 'provider': 'jira'})
         self.assertEqual((status, body['error']['code']), (409, 'auth_unavailable'))
 
 

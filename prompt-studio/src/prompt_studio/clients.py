@@ -102,9 +102,9 @@ class AuthClient(_JsonClient):
         if provider not in ('nsdp', 'jira'):
             raise ValueError('provider must be nsdp or jira')
         started = self._request('POST', '/credentials/manage/start',
-                                body={'open_id': open_id})
+                                body={'open_id': open_id, 'provider': provider})
         state = _state((started or {}).get('manage_url'), 'manage_url')
-        page = self._request('POST', f'/credentials/manage?state={parse.quote(state)}',
+        page = self._request('POST', f'/credentials/manage?state={parse.quote(state)}&provider={provider}',
                              form={'provider': provider, 'token': token})
         if isinstance(page, str) and '已保存' not in page:
             raise ClientError(0, 'token_rejected', page[:200])

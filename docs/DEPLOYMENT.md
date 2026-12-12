@@ -34,7 +34,7 @@
 | 组件 | 监听 | 暴露范围 | 说明 |
 |---|---|---|---|
 | auth OAuth 回调（HTTPS） | `https://<域名>/oauth/callback`（反代 → `127.0.0.1:8381`） | 浏览器可达（部署网络内，**含手机**点开 IM 里的授权链接；域名可仅内网/VPN 解析） | 首次授权/重新授权；redirect URI 必须与飞书应用后台注册值**精确匹配** |
-| auth 凭据管理（HTTPS，T42） | `https://<域名>/credentials/manage`（反代 → `127.0.0.1:8381`） | 浏览器可达 | 唯一的凭据提交入口；主动更新与缺凭据/401 的被动补交都走这里，10 分钟短时页面，可分别更新 NSDP token 与 Jira PAT，token 不回显；仅公开此表单路径，不公开内部凭据 API |
+| auth 凭据管理（HTTPS，T42） | `https://<域名>/credentials/manage`（反代 → `127.0.0.1:8381`） | 浏览器可达 | 唯一的凭据提交入口；主动更新与缺凭据/401 的被动补交都走这里，10 分钟短时链接，以 `provider=nsdp` / `provider=jira` 区分独立页面（共用路径，无需新增 location），只能更新绑定项，token 不回显；仅公开此表单路径，不公开内部凭据 API |
 | auth API（HTTP） | `127.0.0.1:8381` | 仅 localhost | advisor 获取有效用户凭据（`get_valid_token(open_id)` 类接口）与授权 URL；bot 不直连 auth |
 | advisor ingest（WS） | `0.0.0.0:8400` | 受信网络 | recorder 音频/事件上行唯一入口；**流令牌**鉴权（非用户凭据）；每条音频源一条连接；v1 受信网络**明文 ws**（最简基线，公网/拆机前补 TLS） |
 | advisor API（HTTP） | `127.0.0.1:8380` | 仅 localhost | bot 调用（指令触发会话操作、订阅读写、待发 IM 拉取/回写）+ 运维 CLI |
@@ -78,7 +78,7 @@ bot 无业务持久状态（重启丢失的仅 IM 去重缓存，飞书事件重
 - **富文本回答（2026-11-22，T17）**：advisor 默认 `--decision-output decision-v2`，bot 默认 `--rich-text` 开启（`BOT_RICH_TEXT=0` 或 `--no-rich-text` 关闭）；关闭时 Markdown 按纯文本显示。回滚：`advisor --decision-output decision-v1` 和/或 `bot --no-rich-text`；bot 渲染失败自动回退纯文本。方言与安全边界见 [FEISHU_RICH_TEXT_REPLY](plans/FEISHU_RICH_TEXT_REPLY.md)。
 - **schema 升级**：advisor 数据库自动按 v4→…→v8 链式迁移（STATE_MACHINES v2 §6：实例键/claims/观测列/审批 deadline/回答有效期），升级前备份 adviser.sqlite3；回滚不可逆，靠备份恢复。admin-site 的「小C 名单」是 owner 权限面：现已要求飞书 OAuth 登录 + `ADMIN_USERS` 白名单；扩大暴露面前仍需评估会话与网络边界。
 - llm-gateway 节点前置：安装 noam CLI；使用 `--noam-bin` 指定路径、`--auth-url` 指定受信 auth 服务，正式 skill 根目录用 `--skills-dir` 指定。NSDP 查询按需执行，token 仅经查询子进程环境传递；缺少 noam 或 auth 不可达时工具返回失败。advisor 与 gateway 的身份扩展须同步部署。
-- Jira 查询：在 gateway 配置 `--jira-url https://<Jira Data Center 地址>` 或环境变量 `JIRA_URL`，确保服务器可访问该地址；地址必须为 HTTPS。组织者按通知打开 `/credentials/manage` 页面更新个人 NSDP token 与 Jira PAT，工具只对 noam 子进程注入 PAT 并启用 `JIRA_READ_ONLY=true`。未配置地址时 Jira 查询不可用。auth、advisor、gateway 须同步部署。
+- Jira 查询：在 gateway 配置 `--jira-url https://<Jira Data Center 地址>` 或环境变量 `JIRA_URL`，确保服务器可访问该地址；地址必须为 HTTPS。组织者按通知打开 `/credentials/manage?state=…&provider=jira` 页面更新个人 Jira PAT；NSDP 使用对应 `provider=nsdp` 独立页面，工具只对 noam 子进程注入 PAT 并启用 `JIRA_READ_ONLY=true`。未配置地址时 Jira 查询不可用。auth、advisor、gateway 须同步部署。T64 拆页需 auth 0.1.11、advisor 0.1.19、bot 0.1.15、prompt-studio 0.1.11 配套发布；不新增配置或迁移 token 数据，旧合并页链接需重新获取。
 - 进程管理：systemd 五个独立单元（`advisor`、`bot`、`auth`、`stt-server`、`llm-gateway`），各自有界停机（advisor 需 draining 会话排空后再退出；bot/auth 可直接重启）。
 - 独立升级：三核心节点互不牵连——bot 短暂下线仅审批/通知延迟，字幕与模型链路不受影响；auth 短暂下线仅影响新授权/校验，进行中会话不受影响；advisor 升级前确认无 draining 会话。
 - 健康检查：各节点 healthz；最小指标：ingest 连接数/上行速率/积压、STT 会话数、gateway 队列深度、活跃会话数、bot 长连接状态。

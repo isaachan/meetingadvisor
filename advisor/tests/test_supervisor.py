@@ -102,7 +102,7 @@ class AutoConsumeTests(SupervisorBase):
 
         session = self.create()
         auth = SimpleNamespace(
-            credentials_manage_url=lambda owner: 'https://auth/credentials/manage?state=x')
+            credentials_manage_url=lambda owner, provider: 'https://auth/credentials/manage?state=x&provider=' + provider)
         self.supervisor.jira_notifier = NsdpService(auth, self.store, clock=lambda: 1000)
         self.store.insert_owner_notice(session['session_id'], 'ou_A', 'NSDP notice', now=1000)
         self.store.fail_job = lambda *args, **kwargs: None

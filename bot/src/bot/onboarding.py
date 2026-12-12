@@ -1,7 +1,5 @@
 """A/B/D delivery cards. Credential truth belongs to auth, never the model."""
 
-from urllib.parse import urlsplit, urlunsplit
-
 from .cards import action, navigation, view
 
 INTRO_TITLE = "你好，我是会参谋"
@@ -29,15 +27,10 @@ def authorization_center(result):
     configured = result["configured"]
     items = []
     for provider, label in (("feishu", "开通飞书"), ("jira", "开通 Jira"), ("nsdp", "开通 NSDP")):
-        url = result["authorize_url"] if provider == "feishu" else _form_url(result["manage_url"], provider)
+        url = result["authorize_url"] if provider == "feishu" else result[provider + "_manage_url"]
         items.append({"text": "🟢" if configured[provider] else "🔴",
                       "actions": [{"label": label, "url": url}]})
     return view("授权中心", "飞书、Jira 必需，NSDP 可选。完成网页授权后返回这里，点击「继续」。",
                 items=items, actions=[action("继续", "onboarding-continue", primary=True)],
                 footer="🟢 已开通　🔴 未开通\n链接 10 分钟内有效；失效后重新打开授权中心获取新链接。",
                 layout="authorization")
-
-
-def _form_url(url, provider):
-    parsed = urlsplit(url)
-    return urlunsplit(parsed._replace(fragment="form-" + provider))

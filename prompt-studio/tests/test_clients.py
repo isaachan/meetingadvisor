@@ -102,8 +102,10 @@ class ClientTests(unittest.TestCase):
         self.auth().submit_provider_token('ou_1', 'nsdp', 'secret-token')
         submit = [item for item in StubHandler.requests
                   if urlsplit(item['path']).path == '/credentials/manage'][0]
+        start = next(item for item in StubHandler.requests if urlsplit(item['path']).path == '/credentials/manage/start')
+        self.assertEqual(json.loads(start['body']), {'open_id': 'ou_1', 'provider': 'nsdp'})
         self.assertNotIn('secret-token', submit['path'])
-        self.assertEqual(parse_qs(urlsplit(submit['path']).query), {'state': ['st2']})
+        self.assertEqual(parse_qs(urlsplit(submit['path']).query), {'state': ['st2'], 'provider': ['nsdp']})
         self.assertEqual(parse_qs(submit['body'].decode()),
                          {'provider': ['nsdp'], 'token': ['secret-token']})
 

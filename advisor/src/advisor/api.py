@@ -216,12 +216,14 @@ class AdvisorApi:
         except CalendarError as exc:
             raise ApiError(409, exc.code, 'calendar read failed') from None
 
-    def credentials_manage_link(self, owner):
-        """Mint a short-lived link to the combined credential page (T42)."""
+    def credentials_manage_link(self, owner, provider):
+        """Mint a short-lived link to the selected provider's credential page."""
         if not isinstance(owner, str) or not owner:
             raise ApiError(400, 'bad_message', 'owner_open_id required')
+        if provider not in ('jira', 'nsdp'):
+            raise ApiError(400, 'bad_message', 'provider must be jira or nsdp')
         try:
-            url = self.auth.credentials_manage_url(owner)
+            url = self.auth.credentials_manage_url(owner, provider)
         except AuthUnavailable:
             raise ApiError(409, 'auth_unavailable', 'auth node unreachable') from None
         return {'manage_url': url}
@@ -852,7 +854,7 @@ def build_api_server(api: AdvisorApi, host='127.0.0.1', port=8380,
 
             def run(body):
                 if parsed.path == '/credentials/manage-url':
-                    return api.credentials_manage_link(body.get('open_id')), False
+                    return api.credentials_manage_link(body.get('open_id'), body.get('provider')), False
                 if parsed.path == '/supervisor/sessions':
                     return api.with_idempotency(
                         key, 'create_supervisor_session', body,

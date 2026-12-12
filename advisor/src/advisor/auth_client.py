@@ -78,7 +78,8 @@ class HttpAuthClient:
     def authorization_center(self, open_id):
         try:
             result = {'authorize_url': self.authorize_url(open_id, 'bot:onboarding'),
-                      'manage_url': self.credentials_manage_url(open_id)}
+                      'jira_manage_url': self.credentials_manage_url(open_id, 'jira'),
+                      'nsdp_manage_url': self.credentials_manage_url(open_id, 'nsdp')}
             for url in result.values():
                 if not isinstance(url, str):
                     raise ValueError('invalid authorization link')
@@ -91,10 +92,10 @@ class HttpAuthClient:
 
     # -- NSDP provider (CONTRACT_AUTH §8) -------------------------------------
 
-    def credentials_manage_url(self, open_id):
-        """Short-lived link to the combined NSDP/Jira credential page (T42)."""
+    def credentials_manage_url(self, open_id, provider):
+        """Short-lived link to one provider's credential page."""
         try:
-            result = self._call('POST', '/credentials/manage/start', {'open_id': open_id})
+            result = self._call('POST', '/credentials/manage/start', {'open_id': open_id, 'provider': provider})
         except (error.HTTPError, error.URLError, OSError, ValueError) as exc:
             raise AuthUnavailable('manage_start') from exc
         return result['manage_url']

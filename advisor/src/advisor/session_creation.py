@@ -127,7 +127,7 @@ class SessionCreator:
                     missing.append({'provider': provider, 'authorize_url': url})
                 else:
                     try:
-                        url = self.auth.credentials_manage_url(owner)
+                        url = self.auth.credentials_manage_url(owner, provider)
                     except Exception:
                         raise ApiError(409, 'auth_unavailable', 'auth node unreachable') from None
                     missing.append({'provider': provider, 'manage_url': url})

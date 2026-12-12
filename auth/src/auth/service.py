@@ -288,34 +288,35 @@ class AuthService:
                 configured[provider] = True
         return configured
 
-    def credentials_manage_start(self, open_id):
-        """One short-lived link to a page that updates NSDP and Jira tokens."""
+    def credentials_manage_start(self, open_id, provider):
+        """One short-lived link bound to a user and a single token provider."""
         if not valid_open_id(open_id):
             raise AuthError('oauth_invalid_open_id')
-        entry = self.states.issue(open_id, CREDENTIALS_MANAGE_INTENT,
+        if provider not in ('nsdp', 'jira'):
+            raise AuthError('nsdp_invalid_provider')
+        entry = self.states.issue(open_id, f'{CREDENTIALS_MANAGE_INTENT}:{provider}',
                                   self.base_url + CREDENTIALS_MANAGE_PATH, '')
-        return {'manage_url': f"{entry['redirect_uri']}?state={entry['state']}",
+        return {'manage_url': f"{entry['redirect_uri']}?state={entry['state']}&provider={provider}",
                 'state': entry['state'], 'expires_at': entry['expires_at']}
 
-    def credentials_manage_peek(self, state):
+    def credentials_manage_peek(self, state, provider):
         """Validate a manage state without consuming it (page can be reused)."""
+        if provider not in ('nsdp', 'jira'):
+            raise AuthError('nsdp_invalid_provider')
         entry = self.states.peek(state)
-        if entry.get('intent') != CREDENTIALS_MANAGE_INTENT:
+        if entry.get('intent') != f'{CREDENTIALS_MANAGE_INTENT}:{provider}':
             raise AuthError('oauth_invalid_callback')
         return entry
 
-    def credentials_manage_status(self, state):
-        """Which providers already hold a token (booleans only, never the value)."""
-        entry = self.credentials_manage_peek(state)
-        open_id = entry['open_id']
-        return {'nsdp': _has_token(self.nsdp_store, open_id),
-                'jira': _has_token(self.jira_store, open_id)}
+    def credentials_manage_status(self, state, provider):
+        """Only the bound provider's status; never return the token value."""
+        entry = self.credentials_manage_peek(state, provider)
+        store = self.jira_store if provider == 'jira' else self.nsdp_store
+        return {provider: _has_token(store, entry['open_id'])}
 
     def credentials_manage_submit(self, state, provider, token):
         """Store one provider's token; the state stays usable until it expires."""
-        entry = self.credentials_manage_peek(state)
-        if provider not in ('nsdp', 'jira'):
-            raise AuthError('nsdp_invalid_provider')
+        entry = self.credentials_manage_peek(state, provider)
         if not isinstance(token, str) or not token.strip():
             raise AuthError('nsdp_invalid_token')
         store = self.jira_store if provider == 'jira' else self.nsdp_store

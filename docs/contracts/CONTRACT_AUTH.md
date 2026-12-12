@@ -1,5 +1,7 @@
 # Auth 服务契约（OAuth 凭据托管）
 
+> **v1.16（2026-12-12，T64）**：Jira / NSDP 管理拆成独立页面；签发接口新增必填 `provider`，state 绑定用户与 provider，授权中心分别获取两个链接。沿用 `/credentials/manage` 公共路径与 10 分钟内重复保存，不接受旧合并页 state，不迁移已有 token。详见 §10。
+
 > **v1.15（2026-12-12，T63 Bot A–E 交付）**：新增内部 `GET /credentials/{open_id}/status`，仅返回 `{"feishu": boolean, "jira": boolean, "nsdp": boolean}`，不返回 token、profile 或页面 state。OAuth 使用现有可用性／单次刷新机制；缺失或需重新授权为 false，其他存储／上游错误沿用既有错误响应，不伪装未开通。Jira／NSDP 表示 token 已提供且尚未被失效处理，不做每次在线验活。无凭据用户也返回 200 三项 false；身份非法 400。`Cache-Control: no-store`；仅内部可信网络访问。Bot 开通门要求 OAuth＋Jira，NSDP 可选；C 仍复用 §2 OAuth 和 §10 凭据管理页，不恢复旧单独提交页面。
 
 > **v1.14（2026-12-11，T58 凭据管理页异步保存与已配置提示）**：`GET /credentials/manage` 返回每项凭据是否已配置的布尔状态（仅布尔，不含 token），页面据此显示「✓ 已配置」徽标、输入框占位符改为圆点；`POST /credentials/manage` 在请求头 `Accept: application/json` 时返回 JSON `{saved, configured}`（失败 `{error}`），页面用 fetch 同页保存，不再整页刷新，因此保存一项不会清空另一项已输入的内容。非 JSON 请求保持 v1.13 的 303 PRG 行为。详见 §10。
@@ -176,22 +178,23 @@ API v1（v1.1 见 §8；v1.2 变更：§2.1 discovery 变体、§2.3 `/authorize
 ### 8.2 存储与红线
 
 - `<auth 数据目录>/credentials/nsdp/<open_id>.json`（0700/0600、原子写、`O_NOFOLLOW`，同 §5 纪律）：`{version:1, provider:"nsdp", open_id, token, updated_at}`。
-- 红线：NSDP token 绝不进入 IM 文本（链接里只有 state）、不下发 laptop、不出现在任何 HTML 页面（含错误页）；由受控查询工具经内部 API 按需读取，用后不留存；提交时不验活、不回显。
+- 红线：NSDP token 绝不进入 IM 文本（链接仅含短期 state 和 provider）、不下发 laptop、不出现在任何 HTML 页面（含错误页）；由受控查询工具经内部 API 按需读取，用后不留存；提交时不验活、不回显。
 
 ## 9. Jira PAT 扩展（v1.5，v1.13 起提交统一走 §10）
 
-Jira PAT 与 NSDP 共用 §10 的合并页提交，state intent 与凭据记录分别隔离；凭据保存在 `credentials/jira/<open_id>.json`，权限及原子写纪律同 §8。
+Jira PAT 与 NSDP 分别使用 §10 的独立页面提交，state intent 与凭据记录按 provider 隔离；凭据保存在 `credentials/jira/<open_id>.json`，权限及原子写纪律同 §8。
 
 内部接口 `GET /credentials/{open_id}/token?provider=jira` 返回 `{token,updated_at}` 或 404；`POST /credentials/{open_id}/invalidate` 接受 `{"provider":"jira"}`。工具查询缺失或 Jira 返回 401 时通知组织者重新打开 §10 凭据管理页，重新提交覆盖旧 PAT；403 视为访问受限，不清理凭据。按需授权，不阻塞会议。生产部署须通过 TLS 反代暴露 `/credentials/manage`，不得暴露内部凭据 API。
 
-## 10. 凭据管理页面（v1.12，T42；v1.13 起为唯一提交入口；v1.14 异步保存）
+## 10. 凭据管理页面（v1.16，T64 Jira / NSDP 拆页）
 
-统一提交入口：主动更新（用户在 Bot 常驻导航「凭据管理」或自然语言触发）与被动补交（入会缺凭据、会中查询 401）都由 advisor 经 auth 签发短时链接，打开一张同时管理 NSDP token 与 Jira PAT 的页面。
+主动更新（Bot「授权中心」）与被动补交（上线缺 Jira、会中查询 401）都由 advisor 经 auth 签发对应 provider 的短时链接。Jira 和 NSDP 各自一页，共用模板、公共路径与保存逻辑；原存储格式不变。
 
-- `POST /credentials/manage/start` `{"open_id": "ou_A"}` → 200 `{"manage_url": "https://<域名>/credentials/manage?state=…", "state": "rnd-…", "expires_at": …}`。state 复用 §2.1 state 表（随机、TTL 10 min、绑定 open_id，intent=`credentials:manage`）。
-- `GET /credentials/manage?state=…&saved=`：校验 state（存在、未过期、intent 匹配；**不核销**）→ 合并表单页。页面含两项：NSDP token 与 Jira PAT，各自带 token 申请链接（NSDP `https://nsdp.nioint.com/nsdp/access-tokens/`、Jira PAT 页面）与 `type=password`、`autocomplete=off` 输入框。渲染时只读取每项是否已有凭据（布尔），已配置项显示「✓ 已配置」徽标、输入框占位符改为圆点；**不回显 token**。
-- `POST /credentials/manage?state=…`（`application/x-www-form-urlencoded`，字段 `provider`=`nsdp|jira`、`token`）：**不核销 state** → 格式校验同 §8/§9（8..512 可打印非空白 ASCII、不验活）→ 按 open_id 覆盖对应凭据。
-  - 请求头 `Accept: application/json`：返回 200 `{"saved": "<provider>", "configured": {"nsdp": bool, "jira": bool}}`；校验失败返回 400 `{"error": "<可展示文案>"}`。页面用 fetch 同页提交，不整页刷新，保存一项不清空另一项已输入内容。
-  - 其他请求：保持 PRG，303 重定向回 `GET ...?state=…&saved=<provider>`（无 JS 时的降级路径）。
-- 无效/过期 state 或错误的 provider/token → 失败页或带错误提示的页面（JSON 请求返回对应 `{"error"}`）；token 永不回显、不写日志。manage state 在 TTL 内是短时 bearer 能力，只发送给发起人私聊，仅能覆盖其自身凭据，不读取已有 token。
-- 合并页是唯一的提交入口：主动更新与缺凭据/401 时的被动补交都走它。生产部署须通过 TLS 反代暴露 `/credentials/manage`，不得暴露内部凭据 API。
+- `POST /credentials/manage/start` `{"open_id":"ou_A","provider":"jira"}` → 200 `{"manage_url":"https://<域名>/credentials/manage?state=…&provider=jira","state":"rnd-…","expires_at":…}`。provider 必填且只能为 `jira|nsdp`；缺失/非法返回 400 `bad_message`。随机 state 绑定 open_id，intent=`credentials:manage:<provider>`，TTL 10 min，**不核销**；分别签发的链接互不影响。
+- `GET /credentials/manage?state=…&provider=jira`：验证 state 存在、未过期、intent 与 provider 一致，返回仅含对应 provider 的表单、申请链接、配置布尔状态和密码输入框。Jira 标记必需，NSDP 标记可选；已有 token 只显示「✓ 已配置」和圆点占位符，**不回显 token**。申请链接：NSDP `https://nsdp.nioint.com/nsdp/access-tokens/`；Jira PAT `https://jira.nioint.com/secure/ViewProfile.jspa?selectedTab=com.atlassian.pats.pats-plugin:jira-user-personal-access-tokens`。
+- `POST /credentials/manage?state=…&provider=jira`（`application/x-www-form-urlencoded`，字段 `provider`、`token`）：URL provider、表单 provider 与 state intent 必须一致；只覆盖 state 绑定用户的对应凭据。token 格式沿用 §8/§9（8..512 可打印非空白 ASCII、不验活），TTL 内可重复保存。
+  - `Accept: application/json`：返回 200 `{"saved":"jira","configured":{"jira":true}}`（NSDP 对应 `nsdp`）；仅含目标 provider 的配置布尔值。失败 400 `{"error":"<可展示文案>"}`。页面 fetch 同页提交，成功后清空输入、更新配置提示，提示返回飞书授权中心点击「继续」。
+  - 其他请求：303 重定向 `GET ...?state=…&provider=jira&saved=jira`，无 JS 时同样保留 provider 与成功提示。
+- 无效/过期 state、provider 不匹配及旧通用 intent state 均拒绝，不写凭据。用户可返回飞书重新打开授权中心获取新链接。token 不回显、不写日志；页面和 JSON `Cache-Control: no-store`。
+- 链接仍是短期 bearer 能力，只私聊发送给发起人，勿转发。只允许更新绑定用户的单项凭据，不能读取 token 或切换用户/provider。
+- 只需保持已有 TLS 反代 `/credentials/manage`，query 不改变 location 匹配；不新增反代配置或环境变量。不得暴露 `/credentials/manage/start` 或内部凭据 API。auth、advisor、bot、prompt-studio 配套发布。

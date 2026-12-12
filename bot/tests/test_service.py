@@ -93,7 +93,8 @@ class FakeAdvisor:
         self.center_number += 1
         return {"configured": dict(self.configured),
                 "authorize_url": f"https://auth.example/authorize?state={actor}-{self.center_number}",
-                "manage_url": f"http://meetingadvisor-admin.nioint.com/credentials/manage?state={actor}-{self.center_number}"}
+                "jira_manage_url": f"http://meetingadvisor-admin.nioint.com/credentials/manage?state={actor}-jira-{self.center_number}&provider=jira",
+                "nsdp_manage_url": f"http://meetingadvisor-admin.nioint.com/credentials/manage?state={actor}-nsdp-{self.center_number}&provider=nsdp"}
 
     def list_sessions(self, actor):
         return {"sessions": self.sessions}
@@ -481,8 +482,8 @@ class BotServiceTests(unittest.TestCase):
         self.assertEqual([i["text"] for i in card.view["items"]], ["🟢", "🟢", "🔴"])
         links = [i["actions"][0]["url"] for i in card.view["items"]]
         self.assertIn("/authorize?state=ou_A", links[0])
-        self.assertTrue(links[1].endswith("#form-jira"))
-        self.assertTrue(links[2].endswith("#form-nsdp"))
+        self.assertTrue(links[1].endswith("provider=jira"))
+        self.assertTrue(links[2].endswith("provider=nsdp"))
 
     def test_credentials_nav_button_opens_authorization_center(self):
         self.model.intent = Intent("out_of_scope")
@@ -674,8 +675,8 @@ class BotServiceTests(unittest.TestCase):
         self.assertEqual(card.content["schema"], "2.0")
         self.assertEqual(encoded.count('"type": "open_url"'), 3)
         self.assertEqual(encoded.count('"type": "callback"'), 1)
-        self.assertIn("#form-jira", encoded)
-        self.assertIn("#form-nsdp", encoded)
+        self.assertIn("provider=jira", encoded)
+        self.assertIn("provider=nsdp", encoded)
         buttons = self.store.db.execute("SELECT actions FROM cards").fetchall()
         callbacks = json.loads(buttons[-1][0])
         self.assertEqual([a["action"] for a in callbacks.values()], ["onboarding-continue"])

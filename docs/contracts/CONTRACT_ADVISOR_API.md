@@ -2,6 +2,8 @@
 
 # Advisor 内部 API 契约（bot ↔ advisor）
 
+> **v2.22（2026-12-12，T64）**：授权中心改为返回 `authorize_url`、`jira_manage_url`、`nsdp_manage_url`；后两项是独立且绑定 provider 的凭据页面链接。主动签发接口新增必填 provider，缺 Jira 与会中重新授权也签发对应 provider 页面。详见 §13 与 CONTRACT_AUTH §10。
+
 > **v2.21（2026-12-12，T63）**：新增 Bot 交付接口，详见下方 §13；`GET /subscriptions` 的每项追加 `instance_key`、`owner_open_id`、`owner_name`，供列表订阅态和 E 负责人展示；`GET /sessions/{id}/status` 的订阅者追加可空 `subscriber_name`。姓名读取失败回退 ID，不改变审批权限、订阅状态或会话过滤。
 
 > **v2.20（2026-12-11，T60）**：`GET /subscriptions?subscriber_open_id=...`（§7.0）只返回未结束会话上的订阅。会话 `ended` 后订阅行保留为历史数据但不再返回；`draining` 会话中的订阅仍视为现行（列出且可退订）。见 [INCIDENT_2026-12-11](../plans/INCIDENT_2026-12-11_my-subscriptions-lists-ended-sessions.md)。
@@ -58,7 +60,7 @@
 | `bad_message` | 字段非法/缺失 | 回用户"指令格式有误" |
 | `operation_conflict`（v2.15） | 同一 `X-Idempotency-Key` 被复用于不同请求（接口/路径参数/请求体不一致）；属客户端 bug，正常重试不会触发 | 不应出现在用户可见路径；按内部错误提示稍后重试 |
 | `not_found` | 会话/订阅请求不存在；或订阅目标会议未命中 | 回用户"未找到该会议或会议已结束" |
-| `authorization_required` | 组织者凭据缺失/失效。飞书变体附 `authorize_url`；凭据变体（jira/nsdp）附 `provider` + `manage_url`（合并凭据管理页，见 CONTRACT_AUTH §10）。即时会议兜底时若旧 token 缺 VC scope，intent 为 `instant:<会议号>` | 把授权链接/凭据管理链接转发给小A |
+| `authorization_required` | 组织者凭据缺失/失效。飞书变体附 `authorize_url`；凭据变体（jira/nsdp）附 `provider` + `manage_url`（对应 provider 的独立页面，见 CONTRACT_AUTH §10）。即时会议兜底时若旧 token 缺 VC scope，intent 为 `instant:<会议号>` | 把授权链接/凭据管理链接转发给小A |
 | `meeting_not_found` | 日历中无此会议，或该会议号无可解析场次（循环系列已结束/该场被删除）；即时会议兜底也未找到调用者正在参加的同号 VC 会议 | 告知原因，并提示即时会议需先进入会议再发送「入会 会议号」 |
 | `calendar_not_found`（v2.18） | 未找到调用者自己的主日历（日历列表无 `type=primary && role=owner` 且未删除的条目） | 告知无法读取会议列表，请确认飞书日历可正常打开后重试 |
 | `not_organizer` | 正常模式下调用者非日历组织者／即时会议主持人 | 告知原因 |
@@ -555,8 +557,9 @@ T39：原有 ended／真实音频条件不变，只增加 `is_supervisor_session
 ## 13. Bot A–E 交付入口（T63）
 
 - `GET /bot/credentials?open_id=ou_A`：返回 `{"configured":{"feishu":true,"jira":true,"nsdp":false}}`；只含布尔状态，读取 auth §v1.15，不生成页面链接，不通过日历查询推断授权。
-- `POST /bot/authorization-center`，JSON `{"open_id":"ou_A"}`：返回相同 `configured`，追加 `authorize_url` 与 `manage_url`。前者是 OAuth，后者是可重复提交的合并凭据页，链接 TTL 10 分钟。Bot 以 `#form-jira`／`#form-nsdp` 定位对应表单。链接仅用于卡片跳转，不写入模型上下文。
+- `POST /bot/authorization-center`，JSON `{"open_id":"ou_A"}`：返回相同 `configured`，追加 `authorize_url`、`jira_manage_url` 与 `nsdp_manage_url`。分别打开 OAuth、Jira PAT、NSDP token 独立页面，后两条链接各自绑定 provider，TTL 10 分钟内可重复保存。Bot 直接使用各链接，不再追加 fragment。链接仅用于卡片跳转，不写入模型上下文。
+- `POST /credentials/manage-url`，JSON `{"open_id":"ou_A","provider":"jira"}`：返回 `{manage_url}`，只签发指定 provider 页面；provider 必填 `jira|nsdp`，缺失/非法 400 `bad_message`。被动补交错误项仍返回对应 `provider` + `manage_url`。
 - 身份缺失／类型非法返回 400 `bad_message`；auth 读取或链接签发不可用返回 409 `auth_unavailable`，不把未知状态当作已开通或缺失。
 - 文本缺 OAuth/Jira 时 Bot 回 A；B「继续」重新检查后回 B/D，不自动重放旧操作。NSDP 可选，订阅者也统一通过此 Bot 门；advisor 的会话、订阅权限与幂等操作接口不因展示状态而放宽。
 - E 由现有 sessions/status/subscriptions 聚合，每次查询新发卡片。菜单与已展示卡片的状态／下线／退订／审批不要求重新提供 Jira；服务端仍按 owner/subscriber 校验权限。
-- 需要 auth 0.1.10、advisor 0.1.18、bot 0.1.14 同批发布。无 DB schema 变更或旧数据迁移。
+- T64 需要 auth 0.1.11、advisor 0.1.19、bot 0.1.15、prompt-studio 0.1.11 配套发布。无 DB schema 变更或 token 数据迁移；原合并页链接需重新获取。

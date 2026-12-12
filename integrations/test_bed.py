@@ -476,17 +476,16 @@ class TestBed:
         return self.token_submit(open_id, 'nsdp', token)
 
     def token_submit(self, open_id, provider, token):
-        from urllib.parse import parse_qs, urlencode, urlsplit
+        from urllib.parse import urlencode
         opener = request.build_opener(request.ProxyHandler({}))
         req = request.Request(
             f'http://127.0.0.1:{self.ports["auth"]}/credentials/manage/start',
-            data=json.dumps({'open_id': open_id}).encode(),
+            data=json.dumps({'open_id': open_id, 'provider': provider}).encode(),
             method='POST', headers={'Content-Type': 'application/json'})
         with opener.open(req, timeout=5) as response:
             payload = json.loads(response.read())
-        state = parse_qs(urlsplit(payload['manage_url']).query)['state'][0]
         form = request.Request(
-            f'http://127.0.0.1:{self.ports["auth"]}/credentials/manage?state={state}',
+            payload['manage_url'],
             data=urlencode({'provider': provider, 'token': token}).encode(), method='POST',
             headers={'Content-Type': 'application/x-www-form-urlencoded'})
         with opener.open(form, timeout=5) as response:
