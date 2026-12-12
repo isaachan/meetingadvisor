@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 from .advisor_client import AdvisorApiError
 from .cards import action, navigation, plain, plain_text, view
-from .commands import CommandError, parse_meeting_reference
+from .commands import CommandError, collapse_digit_spaces, parse_meeting_reference
 from meeting_shared.jsonlog import log_context
 from .model import ModelUnavailable
 from . import onboarding
@@ -49,7 +49,7 @@ ERRORS = {
     ),
     "meeting_ambiguous": "该会议号对应多个场次，请刷新列表并选择目标场次。",
     "stale_card": "会议场次或服务状态已经变化，请刷新后重新选择。",
-    "outside_window": "请在会议开始前后开启会参谋；即时会议请先进入飞书会议。",
+    "outside_window": "请在会议【开始时间前30分钟】内开启会参谋；即时会议请先进入飞书会议。",
     "not_organizer": "你不是这场会议的组织者或主持人。",
     "not_supervisor": "你尚未获授权使用 Supervisor 模式，请联系管理员。",
     "subscription_not_supported": "Supervisor 会话不支持订阅，请订阅正常会议会话。",
@@ -270,7 +270,7 @@ class BotService:
         if self.model is None:
             return onboarding.home(configured), {"items": []}
         now = datetime.datetime.fromtimestamp(self.clock(), ZoneInfo("Asia/Shanghai")).isoformat()
-        intent = self._plan(task, text, history, snapshot, now)
+        intent = self._plan(task, collapse_digit_spaces(text), history, snapshot, now)
         if not self.store.finish_turn(task["scope"], revision, text,
                 json.dumps({"action": intent.action, "reply": intent.reply}, ensure_ascii=False)):
             self.store.task_state(task["task_id"], "stale")
@@ -308,11 +308,12 @@ class BotService:
         target = next((i for i in items if i["id"] == intent.target_id), None)
         reference = None
         if intent.meeting_ref:
-            raw = json.loads(task["input"])["text"]
-            if intent.meeting_ref not in raw:
+            raw = collapse_digit_spaces(json.loads(task["input"])["text"])
+            meeting_ref = collapse_digit_spaces(intent.meeting_ref)
+            if meeting_ref not in raw:
                 return plain("请选择会议", "请从会议列表选择要操作的场次。"), None
             try:
-                reference = parse_meeting_reference(intent.meeting_ref)
+                reference = parse_meeting_reference(meeting_ref)
             except CommandError:
                 return plain("会议引用无效", "请提供完整会议链接或 9 位会议号。"), None
             # The explicit number in this message outranks a stale snapshot

@@ -10,6 +10,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 MEETING_LINK_HOST = "vc.feishu.cn"
 _MEETING_NO = re.compile(r"[0-9]{9}")
+_DIGIT_GAP = re.compile(r"(?<=\d)[ \t\u3000\u00a0]+(?=\d)")
 
 
 class CommandError(Exception):
@@ -18,7 +19,13 @@ class CommandError(Exception):
         super().__init__(hint)
 
 
+def collapse_digit_spaces(value):
+    """Drop whitespace typed between digits, e.g. "123 456 789"."""
+    return _DIGIT_GAP.sub("", value) if isinstance(value, str) else value
+
+
 def validate_meeting_no(value) -> str:
+    value = collapse_digit_spaces(value.strip()) if isinstance(value, str) else value
     if not isinstance(value, str) or not _MEETING_NO.fullmatch(value):
         raise CommandError("会议号必须是 9 位数字")
     return value
@@ -43,7 +50,9 @@ def parse_meeting_reference(value) -> tuple[str, str]:
         or url.fragment
     ):
         raise CommandError(f"会议链接必须是 https://{MEETING_LINK_HOST}/j/ 形式")
-    match = re.fullmatch(r"/j/([0-9]{9})", url.path.rstrip("/"))
+    match = re.fullmatch(
+        r"/j/([0-9]{9})", collapse_digit_spaces(url.path.rstrip("/"))
+    )
     if not match:
         raise CommandError("会议链接必须指向 9 位会议号")
     passwords = [

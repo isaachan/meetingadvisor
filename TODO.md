@@ -1,5 +1,9 @@
 # 待办
 
+- [x] **T67 · Bot 上线会议号空格识别与文案修正**（2026-12-12 完成）：识别「上线 123 456 789」这类数字间带空格的会议号，模型输入、原文校验和会议引用解析统一折叠数字间空白；`outside_window` 错误改为「请在会议【开始时间前30分钟】内开启会参谋；即时会议请先进入飞书会议。」；D 首页两步说明后追加同一句。同步提示词与 bot README。验证：bot 114、advisor 394、auth 71、llm-gateway 101（skip 5）、admin-site 58、prompt-studio 129、shared 7、integrations 52（skip 2）、scripts 26 通过；bot ruff/pyright 通过。
+
+- [ ] **T68 · 会议列表按会参谋是否上线控制订阅入口**（2026-12-12）：非组织者会议只有在存在正常模式 running/paused 会参谋会话时才显示「订阅」，未上线时显示「会参谋：未上线」并隐藏按钮，避免点击后收到含糊的 `not_found`。`GET /meetings` 新增 `advisor_phase`，按实例键或会议号+开始时间匹配当前场次；方案见 [MEETING_LIST_ACTIVE_SESSION.md](docs/plans/MEETING_LIST_ACTIVE_SESSION.md)。
+
 - [x] **T66 · A/D 卡片文案与会议标题排版修正**（2026-12-12 本地完成，bot 0.1.16，未部署）：A/D 共用业务价值、平台说明与 `http://meetingadvisor.nioint.com/#download` 下载链接，移除旧说明中的粗体标记；D 使用用户确认的两步介绍、标点和顺序，A 不显示步骤。普通／Supervisor 会议列表展示标题前清理首尾空白、归一换行，再转义并加粗，原始标题与操作绑定不变；状态消息复用同一清理函数。Bot 112 项通过；全部非 integration 回归为 14 组 Python 1045 项、前端 19 项，无失败（5 项环境跳过），Ruff/Pyright 与 diff 检查通过。按本轮用户要求未运行 integration；未做真实飞书客户端走查。已检查并共享文案／标题清理逻辑，无进一步重构必要；日志见本地 `/tmp/t66-unit-suite/`。
 
 - [x] **T65 · Bot 交互卡片有效期由 10 分钟改为 2 小时**（2026-12-12 完成）：`DialogueStore.save_card` 默认 `ttl` 从 600 改为 7200 秒，调用处未传 `ttl` 故全局生效；卡片记录兜底清理窗口（`runtime.py:158` 的 24 小时）不变。仅代码常量变更，无需迁移。

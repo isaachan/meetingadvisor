@@ -12,7 +12,8 @@ DOWNLOAD_LINK = "[下载 MeetingAdvisor 客户端](http://meetingadvisor.nioint.
 USAGE_STEPS = (
     "只需2步，开启会参谋：\n"
     "1. 打开 MeetingAdvisor 客户端；\n"
-    "2. 在会议列表中选择“上线”。"
+    "2. 在会议列表中选择“上线”。\n"
+    "请在会议【开始时间前30分钟】内开启会参谋；即时会议请先进入飞书会议。"
 )
 INTRO_TEXT = "\n\n".join([
     INTRO_VALUE, DOWNLOAD_LINK, CLIENT_REQUIREMENTS,

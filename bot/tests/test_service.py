@@ -241,6 +241,20 @@ class BotServiceTests(unittest.TestCase):
         self.assertEqual(self.advisor.calls[-1][2], "join")
         self.assertEqual(self.advisor.calls[-1][3]["meeting_no"], "123456789")
 
+    def test_spaced_meeting_number_is_normalized_before_model_and_dispatch(self):
+        self.advisor.meetings[0]["is_organizer"] = False
+        for reference in ("123456789", "123 456 789"):
+            with self.subTest(reference=reference):
+                self.model.intent = Intent("join", meeting_ref=reference)
+                self.counter += 1
+                self.bot.handle_message(
+                    "ou_A", "上线 123 456 789", "message-" + str(self.counter)
+                )
+                self.assertTrue(self.bot.process_once())
+                self.assertEqual(self.model.calls[-1][0], "上线 123456789")
+                self.assertEqual(self.advisor.calls[-1][2], "join")
+                self.assertEqual(self.advisor.calls[-1][3]["meeting_no"], "123456789")
+
     def test_button_bypasses_model_uses_bound_occurrence_and_deduplicates(self):
         message = self.say()
         button = message.view["items"][1]["actions"][0]
@@ -523,6 +537,13 @@ class BotServiceTests(unittest.TestCase):
         message = self.say("会议列表")
         self.assertIn("没有找到你的飞书主日历", str(message))
 
+    def test_outside_window_copy_mentions_the_30_minute_window(self):
+        message = self.bot._error_view("outside_window", {}, actor="ou_A")
+        self.assertIn(
+            "请在会议【开始时间前30分钟】内开启会参谋；即时会议请先进入飞书会议。",
+            str(message),
+        )
+
     def test_unrelated_input_is_not_answered(self):
         self.model.intent = Intent("out_of_scope", reply="通用问题的答案")
         message = self.say("写个排序算法")
@@ -622,8 +643,11 @@ class BotServiceTests(unittest.TestCase):
                 self.assertEqual("只需2步，开启会参谋：" in text, ready)
                 self.assertEqual("1. 打开 MeetingAdvisor 客户端；" in text, ready)
                 self.assertEqual("2. 在会议列表中选择“上线”。" in text, ready)
+                window_note = "请在会议【开始时间前30分钟】内开启会参谋；即时会议请先进入飞书会议。"
+                self.assertEqual(window_note in text, ready)
                 if ready:
                     self.assertLess(text.index("只需2步"), text.index("使用组织者功能"))
+                    self.assertLess(text.index("2. 在会议列表"), text.index(window_note))
                     self.assertLess(text.index("不支持移动设备。"), text.index("[下载"))
 
     def test_open_B_and_continue_recheck_missing_items_then_reach_D_without_NSdp(self):
@@ -892,6 +916,11 @@ class MeetingReferenceTests(unittest.TestCase):
         self.assertEqual(
             parse_meeting_reference("https://vc.feishu.cn/j/012345678?pwd=one"),
             ("012345678", "one"),
+        )
+        self.assertEqual(parse_meeting_reference("123 456 789"), ("123456789", ""))
+        self.assertEqual(
+            parse_meeting_reference("https://vc.feishu.cn/j/123 456 789?pwd=one"),
+            ("123456789", "one"),
         )
         for bad in (
             "12345",

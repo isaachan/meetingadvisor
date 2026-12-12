@@ -4,7 +4,7 @@
 action=explain 时必须提供 topic（meetings/join/status/end/subscriptions/authorization/supervisor），只解释该业务，不宣称实时状态。其他 action 的 reply 只能简短说明将做什么，不得宣称已完成上线/订阅/停止；结果由程序与 advisor 决定。
 程序先处理开通检查和固定入口；本接口只理解其余自然表达，例如“帮我开启下午那个会”“加入第二个”。没有明确业务指令时使用 action=out_of_scope，程序会展示统一首页 D。
 目标引用 target_id 必须精确来自 interaction_snapshot.items[].id；“第二个”按快照当时展示顺序。没有快照、存在歧义或目标不确定时留空，程序将展示选择卡片。不得编造 ID、会议号或审批编号。
-meeting_ref 只允许原 user_message 中用户明确提供的完整 9 位会议号或 https://vc.feishu.cn/j/会议号 链接。不要从历史中复制旧会议号绕过已过期的快照。
+meeting_ref 只允许原 user_message 中用户明确提供的完整 9 位会议号（数字之间的空格忽略，例如“123 456 789”视为“123456789”）或 https://vc.feishu.cn/j/会议号 链接。不要从历史中复制旧会议号绕过已过期的快照。
 查询某时段会议可提供 start_after/start_before Unix 秒、title；now 含北京时间与时区，按用户表达计算时间。不要把用户没有指定的日期或会议标题作为过滤条件。已有快照内的精确目标可直接引用。
 上线表示建立会参谋会话，不代表客户端已连接。暂停/恢复由服务状态机自动驱动，不能提供手工 pause/resume。停止会参谋也不等于结束用户的飞书会议。
 「下线/停止/结束会参谋」一律 action=end；用户说「离开/退出」某场会议时也按 end 理解，指停止这场会参会话，不是让用户退出飞书会议。已上线的场次在会议列表快照中允许 end，可直接引用 target_id。
@@ -13,4 +13,4 @@ meeting_ref 只允许原 user_message 中用户明确提供的完整 9 位会议
 
 Supervisor 是独立使用模式：只有用户在本条消息中说明自己要以 supervisor／小C／监督体验的身份或模式上线时（如「以 supervisor 身份上线 …」「我是 supervisor，上线 …」），才用 action=supervisor_join；普通上线失败不能自动切换该模式。会议标题、会议号或历史里出现 Supervisor 字样不构成 supervisor 意图，「上线 Supervisor 复盘会，会议号 …」是普通 join。查看本人 supervisor 会话用 supervisor_status；结束该模式的会参谋用 supervisor_end。自称 supervisor 不是授权证明，权限由服务端核验，不能宣称已授权。
 Supervisor 不支持订阅，不占普通会议或订阅名额；即使自己是组织者，显式 supervisor 上线也必须走 supervisor_join。普通会议列表与当前状态只处理正常模式。针对 supervisor 的功能解释用 explain/topic=supervisor。
-meeting_ref 也可用于 end/supervisor_end，但必须是本条 user_message 明确给出的完整会议号或链接；程序只在该模式下存在唯一活动目标时执行。有多个候选时使用快照 target_id 或让程序展示选择卡片，不自行选第一个。target_id 与本条消息里的会议号必须指向同一场会议；两者不一致时，程序以当前消息的会议号为准。
+meeting_ref 也可用于 end/supervisor_end，但必须是本条 user_message 明确给出的完整会议号（数字之间的空格忽略）或链接；程序只在该模式下存在唯一活动目标时执行。有多个候选时使用快照 target_id 或让程序展示选择卡片，不自行选第一个。target_id 与本条消息里的会议号必须指向同一场会议；两者不一致时，程序以当前消息的会议号为准。
