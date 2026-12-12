@@ -239,7 +239,7 @@ class BotServiceTests(unittest.TestCase):
         button = message.view["items"][0]["actions"][0]
         self.assertEqual(self.click(button, actor="ou_B")["type"], "warning")
         self.bot.process_once()
-        self.now = 701
+        self.now = 7301
         self.assertEqual(self.click(button, event="expired")["type"], "warning")
         self.bot.process_once()
         self.assertEqual(self.advisor.calls, [])
@@ -632,7 +632,7 @@ class BotServiceTests(unittest.TestCase):
 
     def test_menu_summons_fresh_E_after_old_cards_expire_and_model_fails(self):
         old = self.say("状态")
-        self.now += 601
+        self.now += 7201
         self.advisor.configured["jira"] = False
         self.model.intent = ModelUnavailable("down")
         for event in ("menu-one", "menu-two"):
@@ -790,7 +790,7 @@ class BotServiceTests(unittest.TestCase):
         )
         self.bot.process_once()
         button = self.transport.replies[-1][1].view["items"][0]["actions"][0]
-        self.now = 701
+        self.now = 7301
         self.click(button, event="expired-tenant")
         task = self.store.claim()
         self.assertEqual(task["scope"], self.bot.scope("ou_A", "tenant-one"))

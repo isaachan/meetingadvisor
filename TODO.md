@@ -1,5 +1,6 @@
 # 待办
 
+- [x] **T65 · Bot 交互卡片有效期由 10 分钟改为 2 小时**（2026-12-12 完成）：`DialogueStore.save_card` 默认 `ttl` 从 600 改为 7200 秒，调用处未传 `ttl` 故全局生效；卡片记录兜底清理窗口（`runtime.py:158` 的 24 小时）不变。仅代码常量变更，无需迁移。
 - [x] **T64 · Jira / NSDP token 管理拆页**（2026-12-12 本地完成，未部署）：分别展示单项凭据页面，短期链接绑定 provider；同步 Bot、被动补交、prompt-studio 与测试床，保留 `/credentials/manage` 公共路径，无需新增反代配置。实施与验收见 [CREDENTIALS_PROVIDER_PAGES.md](docs/plans/CREDENTIALS_PROVIDER_PAGES.md)。
 
 - [x] **T63 · 按 A–E 简化示意图重做 Bot 交付流程**（2026-12-12 本地实现与验证完成，未部署）：统一 OAuth/Jira 开通门与 A/D 兜底、B 授权中心及三项红绿灯、C 现有授权网页、E 聚合上线与订阅状态；保留会议列表、可靠回调与审批权限，支持确定性召唤状态。不做旧数据迁移，不修改 Prod／官网。任务拆解、接口与验收见 [BOT_DELIVERY_A_E.md](docs/plans/BOT_DELIVERY_A_E.md)。

@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib import error, request
 
 from bot.model import DirectModel, ModelUnavailable, validate_intent
-from bot.runtime import DialogueStore
+from bot.runtime import DialogueStore, ExpiredAction
 
 
 class ContextTests(unittest.TestCase):
@@ -44,6 +44,31 @@ class ContextTests(unittest.TestCase):
             self.assertEqual(len(store.context("scope")[0]), 6)
             now[0] = 7301
             self.assertEqual(store.context("scope")[0], [])
+
+    def test_card_actions_remain_valid_for_two_hours(self):
+        now = [100]
+        store = DialogueStore(clock=lambda: now[0])
+        self.addCleanup(store.close)
+        view = {
+            "items": [
+                {
+                    "actions": [
+                        {
+                            "action": "join",
+                            "label": "上线",
+                            "arguments": {"meeting_no": "123456789"},
+                        }
+                    ]
+                }
+            ]
+        }
+        card_id = store.save_card("scope", "actor", view)
+        token = view["items"][0]["actions"][0]["value"]["token"]
+        now[0] = 100 + 7200
+        self.assertTrue(store.accept_button("actor", card_id, token, "event-one"))
+        now[0] = 100 + 7201
+        with self.assertRaises(ExpiredAction):
+            store.accept_button("actor", card_id, token, "event-two")
 
     def test_interrupted_tasks_recover_and_sending_is_uncertain(self):
         with tempfile.TemporaryDirectory() as directory:

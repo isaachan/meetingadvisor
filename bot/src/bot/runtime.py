@@ -199,7 +199,7 @@ class DialogueStore:
                 )
             return True
 
-    def save_card(self, scope, actor, view, *, ttl=600):
+    def save_card(self, scope, actor, view, *, ttl=7200):
         identifier = secrets.token_urlsafe(18)
         actions = {}
         # The renderer consumes handles; identities/parameters stay server-side.
