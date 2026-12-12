@@ -5,7 +5,6 @@ import json
 import logging
 import threading
 import time
-from urllib.parse import urlsplit
 from uuid import NAMESPACE_URL, uuid5
 from zoneinfo import ZoneInfo
 
@@ -14,7 +13,7 @@ from .cards import action, navigation, plain, plain_text, view
 from .commands import CommandError, parse_meeting_reference
 from meeting_shared.jsonlog import log_context
 from .model import ModelUnavailable
-from .onboarding import INTRO_TEXT, INTRO_TITLE
+from . import onboarding
 from .render import DeliveryRejected, OutboundMessage, escape_md, meeting_header
 from .runtime import DialogueStore, ExpiredAction
 from . import supervisor_mode
@@ -65,27 +64,6 @@ ERRORS = {
     "nsdp_unavailable": "版本计划暂时无法查询，请稍后重试。",
     "advisor_unreachable": "暂时没有收到结果，请查看当前状态确认，先不要重复操作。",
 }
-
-
-def _linkable_url(url):
-    """True for an absolute http(s) URL the card can open as a button.
-
-    These URLs come from the trusted advisor/auth error payload, not from model
-    output, so intranet ``http`` hosts are acceptable. Non-web schemes and
-    relative paths stay out of clickable buttons and are shown as text instead.
-    """
-    if not isinstance(url, str):
-        return False
-    url = url.strip()
-    if not url or any(char.isspace() for char in url):
-        return False
-    parsed = urlsplit(url)
-    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
-
-
-def _copyable_url(url):
-    """Inline code keeps an unopenable link visible and copyable in the card."""
-    return "`" + url.replace("`", "'") + "`"
 
 
 class BotService:
@@ -149,6 +127,12 @@ class BotService:
             "text",
             {"text": text},
         )
+
+    def handle_menu(self, operator, event_key, event_id, *, tenant=""):
+        if not operator or not event_id or event_key not in {"meetings", "status", "credentials", "home"}:
+            return
+        self.store.enqueue("menu:" + event_id, self.scope(operator, tenant), operator,
+                           "", "menu", {"action": event_key, "arguments": {}}, invalidate=True)
 
     def handle_card(self, operator, value, event_id):
         try:
@@ -227,27 +211,16 @@ class BotService:
         value = json.loads(task["input"])
         history, snapshot, revision = self.store.context(scope)
         text = value.get("text", "")
+        configured = None
         try:
             if task["kind"] == "text":
-                if self.model is None:
-                    raise ModelUnavailable("model is not configured")
-                now = datetime.datetime.fromtimestamp(
-                    self.clock(), ZoneInfo("Asia/Shanghai")
-                ).isoformat()
-                intent = self._plan(task, text, history, snapshot, now)
-                # Button clicks invalidate in-flight language interpretation.
-                if not self.store.finish_turn(
-                    scope,
-                    revision,
-                    text,
-                    json.dumps(
-                        {"action": intent.action, "reply": intent.reply},
-                        ensure_ascii=False,
-                    ),
-                ):
-                    self.store.task_state(task["task_id"], "stale")
-                    return True
-                card, new_snapshot = self._intent(task, intent, snapshot)
+                configured = self.advisor.credential_status(actor)
+                if not onboarding.ready(configured):
+                    card, new_snapshot = onboarding.home(configured), {"items": []}
+                else:
+                    card, new_snapshot = self._text(task, text, history, snapshot, revision, configured)
+                    if card is None and new_snapshot == {"stale": True}:
+                        return True
             else:
                 card, new_snapshot = self._dispatch(
                     task, value["action"], value.get("arguments", {})
@@ -256,59 +229,52 @@ class BotService:
                 self.store.set_snapshot(scope, revision, new_snapshot)
             if card is not None:
                 self.store.task_state(
-                    task["task_id"],
-                    "sending",
+                    task["task_id"], "sending",
                     prompt_version=getattr(self.model, "prompt_version", ""),
                     model=getattr(self.model, "model", ""),
                 )
-                self._send(
-                    card,
-                    actor,
-                    scope,
-                    reply_to=task["message_id"] if task["kind"] == "text" else "",
-                    delivery_id="task:" + task["task_id"],
-                )
+                self._send(card, actor, scope,
+                           reply_to=task["message_id"] if task["kind"] == "text" else "",
+                           delivery_id="task:" + task["task_id"])
             self.store.task_state(
-                task["task_id"],
-                "done",
+                task["task_id"], "done",
                 prompt_version=getattr(self.model, "prompt_version", ""),
                 model=getattr(self.model, "model", ""),
             )
         except ModelUnavailable as exc:
             LOG.error(
-                "bot model unavailable, user notified: task=%s reason=%s status=%s",
-                task["task_id"],
-                exc.reason,
-                exc.status,
+                "bot model unavailable, falling back to home: task=%s reason=%s status=%s",
+                task["task_id"], exc.reason, exc.status,
             )
-            self._finish_error(
-                task,
-                plain("会参谋", "对话服务暂时不可用，请稍后重试。"),
-                error="model_unavailable:" + exc.reason,
-            )
+            self.store.set_snapshot(scope, revision, {"items": []})
+            self._finish_error(task, onboarding.home(configured),
+                               error="model_unavailable:" + exc.reason)
         except AdvisorApiError as exc:
             if exc.code == "advisor_unreachable":
-                self.store.task_state(
-                    task["task_id"], "pending", error="advisor_unreachable"
-                )
+                self.store.task_state(task["task_id"], "pending", error="advisor_unreachable")
                 self._stop.wait(0.5)
                 return True
-            self._finish_error(
-                task,
-                self._error_view(
-                    exc.code,
-                    exc.extra,
-                    resume={
-                        "action": value.get("action", "meetings"),
-                        "arguments": value.get("arguments", {}),
-                    },
-                ),
-                error=exc.code,
-            )
+            self._finish_error(task, self._error_view(exc.code, exc.extra, actor=actor), error=exc.code)
         except Exception:
             LOG.exception("Bot task failed: %s", task["task_id"])
             self.store.task_state(task["task_id"], "failed", error="processing_failed")
         return True
+
+    def _text(self, task, text, history, snapshot, revision, configured):
+        direct = {"状态": "status", "当前状态": "status", "会议列表": "meetings",
+                  "授权中心": "credentials", "开通会参谋": "credentials",
+                  "开始": "home", "帮助": "home", "你好": "home"}.get(text.strip())
+        if direct:
+            return self._dispatch(task, direct, {})
+        if self.model is None:
+            return onboarding.home(configured), {"items": []}
+        now = datetime.datetime.fromtimestamp(self.clock(), ZoneInfo("Asia/Shanghai")).isoformat()
+        intent = self._plan(task, text, history, snapshot, now)
+        if not self.store.finish_turn(task["scope"], revision, text,
+                json.dumps({"action": intent.action, "reply": intent.reply}, ensure_ascii=False)):
+            self.store.task_state(task["task_id"], "stale")
+            return None, {"stale": True}
+        return self._intent(task, intent, snapshot)
 
     def _finish_error(self, task, card, *, error=""):
         self.store.task_state(task["task_id"], "sending", error=error)
@@ -329,12 +295,8 @@ class BotService:
 
     def _intent(self, task, intent, snapshot):
         name = intent.action
-        if name == "out_of_scope":
-            return view(
-                "会参谋", "我可以帮你管理会参谋会议和订阅，并解释这些功能的使用方式。"
-            ), None
-        if name in ("help", "explain"):
-            return view("会参谋", intent.reply or "选择下面的功能开始。"), None
+        if name in ("out_of_scope", "help", "explain"):
+            return self._home(task)
         if name == "credentials":
             return self._credentials(task)
         if name in ("meetings", "status", "subscriptions", supervisor_mode.STATUS):
@@ -392,7 +354,7 @@ class BotService:
             return self._meetings(task, {"filters": intent.filters, "choose": name})
         if name in ("end", "approve", "deny", "revoke"):
             return self._status(task)
-        return self._subscriptions(task)
+        return self._status(task)
 
     def _target_meeting_no(self, target, name):
         """Meeting number a snapshot target refers to, or None when unknown."""
@@ -416,6 +378,10 @@ class BotService:
         return None
 
     def _dispatch(self, task, name, args):
+        if name in {"join", "subscribe", supervisor_mode.JOIN, "meetings", supervisor_mode.MEETINGS}:
+            configured = self.advisor.credential_status(task["actor"])
+            if not onboarding.ready(configured):
+                return onboarding.home(configured), {"items": []}
         if name in WRITES:
             operation_id = str(uuid5(NAMESPACE_URL, "bot-operation:" + task["task_id"]))
             self.store.remember_operation(operation_id, task)
@@ -444,20 +410,19 @@ class BotService:
         if name == "status":
             return self._status(task)
         if name == "subscriptions":
-            return self._subscriptions(task)
+            return self._status(task)
         if name == "credentials":
             return self._credentials(task)
-        if name == "resume":
-            return self._dispatch(task, args["action"], args.get("arguments", {}))
-        return plain("会参谋", "选择功能开始。"), None
+        if name == "onboarding-continue":
+            configured = self.advisor.credential_status(task["actor"])
+            return (onboarding.home(configured), {"items": []}) if onboarding.ready(configured) else self._credentials(task)
+        return self._home(task)
+
+    def _home(self, task):
+        return onboarding.home(self.advisor.credential_status(task["actor"])), {"items": []}
 
     def _credentials(self, task):
-        url = self.advisor.credentials_manage_url(task["actor"])
-        return view(
-            "凭据管理",
-            "打开下面的页面，可分别更新 NSDP token 和 Jira PAT。链接 10 分钟内有效。",
-            actions=[{"label": "打开凭据管理", "url": url}, *navigation()],
-        ), None
+        return onboarding.authorization_center(self.advisor.authorization_center(task["actor"])), {"items": []}
 
     def _meetings(self, task, args):
         result = self.advisor.list_meetings(task["actor"])
@@ -466,6 +431,11 @@ class BotService:
             s["instance_key"]: s
             for s in self.advisor.list_sessions(task["actor"]).get("sessions", [])
             if s.get("instance_key") and not s.get("is_supervisor_session", False)
+        }
+        subscriptions = {
+            row["instance_key"]: row
+            for row in self.advisor.my_subscriptions(task["actor"]).get("subscriptions", [])
+            if row.get("instance_key") and row["state"] in ("requested", "approved")
         }
         filters = args.get("filters", {})
         rows = [
@@ -500,6 +470,11 @@ class BotService:
                     allowed = ["end"]
                 else:
                     allowed = []
+            elif row.get("instance_key") in subscriptions:
+                sub = subscriptions[row["instance_key"]]
+                item_arguments["unsubscribe"] = {"request_no": sub["request_no"]}
+                allowed = ["unsubscribe"]
+                phase_note = "\n订阅：" + STATES[sub["state"]]
             elif row.get("is_organizer"):
                 allowed = ["join"]
             else:
@@ -517,7 +492,7 @@ class BotService:
             if "end" in allowed:
                 buttons.append(
                     action(
-                        "离开",
+                        "下线",
                         "end",
                         item_arguments["end"],
                         danger=True,
@@ -529,6 +504,10 @@ class BotService:
                 buttons.append(action("上线", "join", arguments))
             if "subscribe" in allowed:
                 buttons.append(action("订阅", "subscribe", arguments))
+            if "unsubscribe" in allowed:
+                sub = subscriptions[row["instance_key"]]
+                buttons.append(action("撤回申请" if sub["state"] == "requested" else "退订",
+                                      "unsubscribe", item_arguments["unsubscribe"]))
             items.append(
                 {
                     "text": text,
@@ -558,17 +537,26 @@ class BotService:
             action("刷新列表", "meetings", {"page": page, "filters": filters}),
             *navigation()[1:],
         ]
-        return view(
-            "会议列表",
-            "点击对应会议右侧的按钮。" if items else "没有符合条件的会议。",
-            items=items,
-            actions=nav,
-        ), {"items": targets, "page": page}
+        card = view("会议列表", "点击对应会议右侧的按钮。" if items else "没有符合条件的会议。",
+                    items=items, actions=nav)
+        card["query"] = {"page": page, "filters": filters}
+        snapshot = {"items": targets, "page": page}
+        card["interaction_snapshot"] = snapshot
+        return card, snapshot
 
     def _status(self, task):
         actor = task["actor"]
         sessions = self.advisor.list_sessions(actor).get("sessions", [])
-        return self._session_status(task, sessions)
+        card, snapshot = self._session_status(task, sessions)
+        sub_card, sub_snapshot = self._subscriptions(task)
+        card["items"].extend(sub_card["items"])
+        snapshot["items"].extend(sub_snapshot["items"])
+        card["text"] = "" if card["items"] else "当前没有上线的会议或订阅。"
+        card["actions"] = [action("刷新状态", "status"), action("会议列表", "meetings"), action("授权中心", "credentials")]
+        queried = datetime.datetime.fromtimestamp(self.clock(), ZoneInfo("Asia/Shanghai"))
+        card["footer"] = f"查询于 {queried:%m-%d %H:%M:%S}。随时发送「状态」或点击机器人菜单「当前状态」，获取最新卡片。"
+        card["interaction_snapshot"] = snapshot
+        return card, snapshot
 
     def _session_status(self, task, sessions, *, end_action="end", title="当前状态",
                         include_subscriptions=True, actions=None, stop_confirm_text=STOP_CONFIRM_TEXT):
@@ -596,7 +584,7 @@ class BotService:
             )
             items.append(
                 {
-                    "text": supervisor_mode.session_header(session)
+                    "text": ("我上线的会议：" if include_subscriptions else "") + supervisor_mode.session_header(session)
                     + "\n"
                     + PHASES.get(status["phase"], "状态未知")
                     + "\n"
@@ -631,7 +619,7 @@ class BotService:
                 )
                 items.append(
                     {
-                        "text": escape_md(label) + " · " + STATES[state],
+                        "text": "订阅者：" + escape_md(label) + " · " + STATES[state],
                         "actions": buttons,
                     }
                 )
@@ -654,21 +642,21 @@ class BotService:
         rows = self.advisor.my_subscriptions(task["actor"]).get("subscriptions", [])
         items, targets = [], []
         for row in rows:
-            if row["state"] not in ("requested", "approved"):
+            if row["state"] not in ("requested", "approved", "denied", "expired", "owner_revoked", "revoked"):
                 continue
             args = {"request_no": row["request_no"]}
             items.append(
                 {
-                    "text": meeting_header(row.get("title"), row["meeting_no"])
-                    + "\n"
-                    + STATES[row["state"]],
+                    "text": "我订阅的会议：" + meeting_header(row.get("title"), row["meeting_no"])
+                    + "\n负责人：" + escape_md(row.get("owner_name") or row.get("owner_open_id") or "未知")
+                    + "\n" + STATES[row["state"]],
                     "actions": [
                         action(
                             "撤回申请" if row["state"] == "requested" else "退订",
                             "unsubscribe",
                             args,
                         )
-                    ],
+                    ] if row["state"] in ("requested", "approved") else [],
                 }
             )
             targets.append(
@@ -677,60 +665,21 @@ class BotService:
                     "label": row.get("title", ""),
                     "meeting_no": row.get("meeting_no"),
                     "arguments": args,
-                    "allowed": ["unsubscribe"],
+                    "allowed": ["unsubscribe"] if row["state"] in ("requested", "approved") else [],
                 }
             )
         return view(
             "我的订阅", "" if items else "当前没有待审批或已批准的订阅。", items=items
         ), {"items": targets}
 
-    def _error_view(self, code, extra, *, resume=None):
-        if code != "authorization_required":
-            return plain(
-                "操作未完成", ERRORS.get(code, "操作失败，请刷新状态后重试。")
-            )
-        labels = {"feishu": "授权飞书"}
-        managed_label = "打开凭据管理"
-        missing = extra.get("missing_credentials") or [extra]
-        intro = "feishu" in {item.get("provider") for item in missing}
-        actions, unlinked, linked = [], [], False
-        seen_actions, seen_unlinked = set(), set()
-        for item in missing:
-            if item.get("provider") == "feishu":
-                label, url = labels["feishu"], item.get("authorize_url")
-            else:
-                label, url = managed_label, item.get("manage_url")
-            if _linkable_url(url):
-                if url.strip() in seen_actions:
-                    continue
-                seen_actions.add(url.strip())
-                actions.append({"label": label, "url": url.strip()})
-                linked = True
-            else:
-                key = (label, url.strip() if isinstance(url, str) else "")
-                if key in seen_unlinked:
-                    continue
-                seen_unlinked.add(key)
-                unlinked.append((label, url.strip() if isinstance(url, str) else ""))
-        if resume:
-            actions.append(action("检查并继续", "resume", resume))
-        lines = []
-        if not intro:
-            lines.append("请打开凭据管理页面提交缺失的凭据，然后点击「检查并继续」。")
-        if linked:
-            lines.append("链接 10 分钟内有效。")
-        if unlinked:
-            lines.append("以下凭据缺少可点击的链接，请复制链接到浏览器打开或联系管理员：")
-            lines.extend(
-                f"- {label}：{_copyable_url(url)}"
-                if url
-                else f"- {label}：链接不可用"
-                for label, url in unlinked
-            )
-        if intro:
-            text = INTRO_TEXT + ("\n\n" + "\n".join(lines) if lines else "")
-            return view(INTRO_TITLE, text, actions=actions)
-        return view("需要完成授权", "\n".join(lines), actions=actions)
+    def _error_view(self, code, extra, *, actor):
+        if code == "authorization_required":
+            try:
+                return self._credentials({"actor": actor})[0]
+            except AdvisorApiError:
+                return view("授权服务暂时不可用", "请稍后重新打开授权中心。",
+                            actions=[action("授权中心", "credentials")])
+        return plain("操作未完成", ERRORS.get(code, "操作失败，请刷新状态后重试。"))
 
     def _notification_view(self, kind, payload, actor):
         if kind.startswith("operation."):
@@ -738,8 +687,7 @@ class BotService:
             if kind != "operation.succeeded":
                 error = payload.get("error", {})
                 card = self._error_view(
-                    error.get("code", ""), error,
-                    resume={"action": name, "arguments": payload.get("arguments", {})})
+                    error.get("code", ""), error, actor=actor)
                 if name in supervisor_mode.WRITES:
                     arguments = payload.get("arguments", {})
                     target = arguments.get("meeting_no") or arguments.get("session_id", "")
@@ -824,98 +772,29 @@ class BotService:
     def _update_source(self, payload, card):
         context = self.store.operation_context(payload.get("operation_id", ""))
         old = self.store.card(context.get("source_card", ""))
-        if (
-            self.transport is not None
-            and old
-            and old["message_id"]
-            and hasattr(self.transport, "update_card")
-        ):
-            replacement = json.loads(old["view"])
-            args = payload.get("arguments", {})
-            name = payload.get("action")
-            result = payload.get("result") or {}
-            updated = False
-            for item in replacement.get("items", []):
-                matching = [
-                    a
-                    for a in item.get("actions", [])
-                    if a["action"] == name and a.get("arguments") == args
-                ]
-                if matching:
-                    original = {
-                        a["action"]: a.get("arguments", {})
-                        for a in item.get("actions", [])
-                    }
-                    item["text"] += "\n**" + card["title"] + "**\n" + card["text"]
-                    item["actions"] = [
-                        a for a in item["actions"] if a["action"] not in WRITES
-                    ]
-                    self._rearm_source_item(item, name, original, result, context)
-                    updated = True
-            if not updated:
-                replacement = view(card["title"], card["text"])
-            updated_card = self.store.save_card(old["scope"], old["actor"], replacement)
-            self.store.bind_message(updated_card, old["message_id"])
-            try:
-                self.transport.update_card(
-                    old["message_id"], OutboundMessage.from_view(replacement)
-                )
-            except Exception:
-                LOG.warning(
-                    "source card update failed; result notification remains authoritative"
-                )
-
-    def _rearm_source_item(self, item, name, original, result, context):
-        """After a join/end result, keep the meeting item actionable: a joined
-        item gains 停止会参谋, a stopped item regains the 上线 action for the same window."""
-        if not result:
+        if not (self.transport is not None and old and old["message_id"]
+                and hasattr(self.transport, "update_card")):
             return
-        actions = []
-        if name == supervisor_mode.JOIN:
-            if result.get("session_id") and result.get("phase") in ("running", "paused"):
-                item["actions"] = [action("离开 Supervisor", supervisor_mode.END,
-                    {"session_id": result["session_id"]}, danger=True,
-                    confirm_title=STOP_CONFIRM_TITLE, confirm_text="将停止这场 Supervisor 会话。")]
-            return
-        if name == supervisor_mode.END:
-            return
-        if name == "join" and result.get("session_id") and result.get(
-            "phase", "running"
-        ) in ("running", "paused"):
-            actions.append(
-                action(
-                    "离开",
-                    "end",
-                    {"session_id": result["session_id"]},
-                    danger=True,
-                    confirm_title=STOP_CONFIRM_TITLE,
-                    confirm_text=STOP_CONFIRM_TEXT,
-                )
-            )
-        if name == "end" and result.get("session_id"):
-            if item.get("is_organizer"):
-                join_arguments = self._rejoin_arguments(
-                    context.get("scope", ""), result["session_id"]
-                )
-                if join_arguments:
-                    actions.append(action("上线", "join", join_arguments))
+        task = {"actor": old["actor"], "scope": old["scope"]}
+        previous = json.loads(old["view"])
+        _, expected, revision = self.store.context(old["scope"])
+        try:
+            snapshot = None
+            if previous["title"] == "会议列表":
+                replacement, snapshot = self._meetings(task, previous.get("query", {}))
+            elif previous["title"] == "当前状态":
+                replacement, snapshot = self._status(task)
+            elif previous["title"] in ("Supervisor 上线", "Supervisor 会话"):
+                replacement, snapshot = supervisor_mode.sessions(self, task)
             else:
-                subscribe = original.get("subscribe")
-                if subscribe:
-                    actions.append(action("订阅", "subscribe", subscribe))
-        item["actions"] = actions + item["actions"]
-
-    def _rejoin_arguments(self, scope, session_id):
-        _, snapshot, _ = self.store.context(scope)
-        for item in (snapshot or {}).get("items", []):
-            arguments = item.get("arguments") or {}
-            if not isinstance(arguments, dict):
-                continue
-            end = arguments.get("end")
-            join = arguments.get("join")
-            if isinstance(end, dict) and end.get("session_id") == session_id:
-                return join if isinstance(join, dict) else None
-        return None
+                replacement = view(card["title"], card["text"])
+            identifier = self.store.save_card(old["scope"], old["actor"], replacement)
+            self.store.bind_message(identifier, old["message_id"])
+            self.transport.update_card(old["message_id"], OutboundMessage.from_view(replacement))
+            if snapshot is not None and previous.get("interaction_snapshot") == expected:
+                self.store.set_snapshot(old["scope"], revision, snapshot, expected_snapshot=expected)
+        except Exception:
+            LOG.warning("source card refresh failed; result notification remains authoritative", exc_info=True)
 
     def poll_once(self):
         if self.transport is None:

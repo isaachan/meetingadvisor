@@ -1,5 +1,7 @@
 # Auth 服务契约（OAuth 凭据托管）
 
+> **v1.15（2026-12-12，T63 Bot A–E 交付）**：新增内部 `GET /credentials/{open_id}/status`，仅返回 `{"feishu": boolean, "jira": boolean, "nsdp": boolean}`，不返回 token、profile 或页面 state。OAuth 使用现有可用性／单次刷新机制；缺失或需重新授权为 false，其他存储／上游错误沿用既有错误响应，不伪装未开通。Jira／NSDP 表示 token 已提供且尚未被失效处理，不做每次在线验活。无凭据用户也返回 200 三项 false；身份非法 400。`Cache-Control: no-store`；仅内部可信网络访问。Bot 开通门要求 OAuth＋Jira，NSDP 可选；C 仍复用 §2 OAuth 和 §10 凭据管理页，不恢复旧单独提交页面。
+
 > **v1.14（2026-12-11，T58 凭据管理页异步保存与已配置提示）**：`GET /credentials/manage` 返回每项凭据是否已配置的布尔状态（仅布尔，不含 token），页面据此显示「✓ 已配置」徽标、输入框占位符改为圆点；`POST /credentials/manage` 在请求头 `Accept: application/json` 时返回 JSON `{saved, configured}`（失败 `{error}`），页面用 fetch 同页保存，不再整页刷新，因此保存一项不会清空另一项已输入的内容。非 JSON 请求保持 v1.13 的 303 PRG 行为。详见 §10。
 >
 > **v1.13（2026-12-11，T57 删除旧一次性提交页）**：删除 `POST /token-submissions/start`、`GET/POST /nsdp/submit`、`GET/POST /jira/submit` 及对应页面。`/credentials/manage` 成为唯一提交入口，主动更新与缺凭据/401 的被动补交都走它。保留 §8/§9 的内部读取与失效接口及存储格式；§10 的“与一次性通道并存”作废。详见 §10。

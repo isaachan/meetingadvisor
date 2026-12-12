@@ -99,7 +99,7 @@ class DialogueStore:
                 os.close(self._file_lock)
                 self._file_lock = None
 
-    def enqueue(self, task_id, scope, actor, message_id, kind, value):
+    def enqueue(self, task_id, scope, actor, message_id, kind, value, *, invalidate=False):
         with self.transaction() as db:
             db.execute(
                 "INSERT OR IGNORE INTO conversations(scope) VALUES (?)", (scope,)
@@ -117,6 +117,8 @@ class DialogueStore:
                     self.clock(),
                 ),
             ).rowcount
+            if changed and invalidate:
+                db.execute("UPDATE conversations SET revision=revision+1 WHERE scope=?", (scope,))
         return bool(changed)
 
     def claim(self):
@@ -203,6 +205,8 @@ class DialogueStore:
         # The renderer consumes handles; identities/parameters stay server-side.
         for item in view.get("items", []):
             for action in item.get("actions", []):
+                if action.get("url"):
+                    continue
                 token = secrets.token_urlsafe(18)
                 action["value"] = {"card_id": identifier, "token": token}
                 actions[token] = {
@@ -262,18 +266,6 @@ class DialogueStore:
                 "revoke",
                 "unsubscribe",
             )
-            if action["action"] == "resume":
-                write = action.get("arguments", {}).get("action") in (
-                    "supervisor_join",
-                    "supervisor_end",
-                    "join",
-                    "end",
-                    "subscribe",
-                    "approve",
-                    "deny",
-                    "revoke",
-                    "unsubscribe",
-                )
             identifier = "button:" + (card_id + ":" + token if write else event_id)
             db.execute(
                 "INSERT OR IGNORE INTO conversations(scope) VALUES (?)", (row["scope"],)
@@ -332,8 +324,15 @@ class DialogueStore:
             ).fetchone()
             return dict(row) if row else None
 
-    def set_snapshot(self, scope, revision, snapshot):
+    def set_snapshot(self, scope, revision, snapshot, *, expected_snapshot=None):
         with self.lock:
+            if expected_snapshot is not None:
+                return bool(self.db.execute(
+                    "UPDATE conversations SET snapshot=?,snapshot_at=? "
+                    "WHERE scope=? AND revision=? AND snapshot=?",
+                    (json.dumps(snapshot), self.clock(), scope, revision,
+                     json.dumps(expected_snapshot)),
+                ).rowcount)
             return bool(
                 self.db.execute(
                     "UPDATE conversations SET snapshot=?,snapshot_at=? "

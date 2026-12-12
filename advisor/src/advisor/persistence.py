@@ -820,9 +820,11 @@ class SubscriptionRepository:
     def for_subscriber(self, subscriber_open_id: str) -> list[dict]:
         return [{'request_no': row['request_no'], 'session_id': row['session_id'],
                  'meeting_no': row['meeting_no'], 'title': row['title'],
+                 'instance_key': row['instance_key'], 'owner_open_id': row['owner_open_id'],
                  'state': row['state']}
                 for row in self.connection.execute(
-                    'SELECT s.request_no, s.session_id, s.state, e.meeting_no, e.title '
+                    'SELECT s.request_no, s.session_id, s.state, e.meeting_no, e.title, '
+                    'e.meeting_instance_key AS instance_key, e.owner_open_id '
                     'FROM subscriptions s JOIN sessions e ON e.session_id = s.session_id '
                     "WHERE s.subscriber_open_id=? AND e.phase<>'ended' "
                     'ORDER BY s.request_no DESC',

@@ -7,7 +7,7 @@ from pathlib import Path
 import time
 from urllib import error, request
 
-PROMPT_VERSION = "bot-dialogue-v1"
+PROMPT_VERSION = "bot-dialogue-v2"
 ACTIONS = (
     "supervisor_join",
     "supervisor_status",

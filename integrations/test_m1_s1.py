@@ -27,9 +27,9 @@ class S1MainChainTests(unittest.TestCase):
     def test_s1_full_chain(self):
         bed, bus = self.bed, self.bed.bus
 
-        # 1) instruction without credentials -> authorization link
+        # 1) Any unauthenticated text shows A, without interpreting the join.
         _, reply = bus.join_says(bed.service, 'ou_A', '上线 123456789')
-        self.assertIn('授权', reply)
+        self.assertEqual([a['label'] for a in reply.view['actions']], ['开通会参谋'])
         link = re.search(r'https?://\S+', reply)
         self.assertTrue(link, reply)
 

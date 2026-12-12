@@ -54,6 +54,8 @@ class FakeAdvisor:
         self.notifications = []
         self.claimed = set()
         self.error = None
+        self.configured = {"feishu": True, "jira": True, "nsdp": False}
+        self.center_number = 0
         self.sessions = [
             {
                 "session_id": "s-one",
@@ -80,10 +82,18 @@ class FakeAdvisor:
             raise self.error
         return {"meetings": self.meetings}
 
-    def credentials_manage_url(self, actor):
+    def credential_status(self, actor):
+        if self.error and self.error.code == "auth_unavailable":
+            raise self.error
+        return dict(self.configured)
+
+    def authorization_center(self, actor):
         if self.error:
             raise self.error
-        return f"http://meetingadvisor-admin.nioint.com/credentials/manage?state={actor}"
+        self.center_number += 1
+        return {"configured": dict(self.configured),
+                "authorize_url": f"https://auth.example/authorize?state={actor}-{self.center_number}",
+                "manage_url": f"http://meetingadvisor-admin.nioint.com/credentials/manage?state={actor}-{self.center_number}"}
 
     def list_sessions(self, actor):
         return {"sessions": self.sessions}
@@ -195,7 +205,7 @@ class BotServiceTests(unittest.TestCase):
         ]
         message = self.say()
         item = message.view["items"][0]
-        self.assertEqual([a["label"] for a in item["actions"]], ["离开"])
+        self.assertEqual([a["label"] for a in item["actions"]], ["下线"])
         self.assertEqual(
             item["actions"][0]["arguments"], {"session_id": "s-supervisor"}
         )
@@ -340,7 +350,7 @@ class BotServiceTests(unittest.TestCase):
         message = self.say()
         joined = message.view["items"][0]
         self.assertIn("会参谋：进行中", joined["text"])
-        self.assertEqual([a["label"] for a in joined["actions"]], ["离开"])
+        self.assertEqual([a["label"] for a in joined["actions"]], ["下线"])
         stop = joined["actions"][0]
         self.assertEqual(stop["arguments"], {"session_id": "s-live"})
         self.assertEqual(stop["confirm_title"], "确认停止会参谋")
@@ -392,12 +402,16 @@ class BotServiceTests(unittest.TestCase):
                 ),
             }
         ]
+        self.advisor.sessions = [{"session_id": "s-new", "instance_key": "occurrence-0", "phase": "running"}]
         self.bot.poll_once()
         self.assertEqual(len(self.transport.updates), 1)
         item = self.transport.updates[0][1].view["items"][0]
-        self.assertIn("上线成功", item["text"])
-        self.assertEqual([a["label"] for a in item["actions"]], ["离开"])
+        self.assertIn("会参谋：进行中", item["text"])
+        self.assertEqual([a["label"] for a in item["actions"]], ["下线"])
         self.assertEqual(item["actions"][0]["arguments"], {"session_id": "s-new"})
+
+        snapshot = self.store.context(self.bot.scope("ou_A"))[1]
+        self.assertEqual(snapshot["items"][0]["allowed"], ["end"])
 
     def test_end_result_restores_join_button_on_source_card(self):
         self.advisor.sessions = [
@@ -428,6 +442,7 @@ class BotServiceTests(unittest.TestCase):
                 ),
             }
         ]
+        self.advisor.sessions = []
         self.bot.poll_once()
         item = self.transport.updates[-1][1].view["items"][0]
         self.assertEqual([a["label"] for a in item["actions"]], ["上线"])
@@ -453,35 +468,33 @@ class BotServiceTests(unittest.TestCase):
         self.say("帮我开启 123456789")
         self.assertEqual(self.advisor.calls[-1][3]["meeting_no"], "123456789")
 
-    def test_navigation_includes_credentials(self):
-        message = self.say()
-        self.assertIn("凭据管理", [a["label"] for a in message.view["actions"]])
+    def test_navigation_has_only_the_three_home_entries(self):
+        from bot.cards import navigation
+        self.assertEqual([a["label"] for a in navigation()], ["会议列表", "当前状态", "授权中心"])
 
-    def test_natural_language_credentials_returns_page_link(self):
-        self.model.intent = Intent("credentials", reply="好")
-        message = self.say("我要更新 Jira 的 token")
-        self.assertEqual(message.view["title"], "凭据管理")
-        links = [a for a in message.view["actions"] if a.get("url")]
-        self.assertEqual(links[0]["label"], "打开凭据管理")
-        self.assertIn("/credentials/manage?state=ou_A", links[0]["url"])
-        self.assertIn("凭据管理", [a["label"] for a in message.view["actions"]])
+    def test_natural_language_credentials_returns_authorization_center(self):
+        self.model.intent = Intent("credentials")
+        card = self.say("更新凭据")
+        self.assertEqual(card.view["title"], "授权中心")
+        self.assertEqual([i["actions"][0]["label"] for i in card.view["items"]],
+                         ["开通飞书", "开通 Jira", "开通 NSDP"])
+        self.assertEqual([i["text"] for i in card.view["items"]], ["🟢", "🟢", "🔴"])
+        links = [i["actions"][0]["url"] for i in card.view["items"]]
+        self.assertIn("/authorize?state=ou_A", links[0])
+        self.assertTrue(links[1].endswith("#form-jira"))
+        self.assertTrue(links[2].endswith("#form-nsdp"))
 
-    def test_credentials_nav_button_opens_page_link(self):
-        message = self.say()
-        button = next(a for a in message.view["actions"] if a["label"] == "凭据管理")
+    def test_credentials_nav_button_opens_authorization_center(self):
+        self.model.intent = Intent("out_of_scope")
+        card = self.say("随便说句话")
+        button = next(a for a in card.view["actions"] if a["label"] == "授权中心")
         self.click(button)
-        self.assertTrue(self.bot.process_once())
-        card = self.transport.dms[-1][1]
-        self.assertTrue(
-            any("/credentials/manage?state=ou_A" in a.get("url", "")
-                for a in card.view["actions"])
-        )
+        self.bot.process_once()
+        self.assertEqual(self.transport.dms[-1][1].view["title"], "授权中心")
 
     def test_credentials_auth_unavailable_is_explained(self):
-        self.model.intent = Intent("credentials", reply="好")
         self.advisor.error = AdvisorApiError(409, "auth_unavailable", "down")
-        message = self.say("更新凭据")
-        self.assertIn("授权服务暂时不可用", str(message))
+        self.assertIn("授权服务暂时不可用", str(self.say("更新凭据")))
 
     def test_calendar_not_found_is_explained(self):
         self.advisor.error = AdvisorApiError(409, "calendar_not_found", "down")
@@ -499,8 +512,7 @@ class BotServiceTests(unittest.TestCase):
         with self.assertLogs("bot.service", level="ERROR") as logs:
             message = self.say("上线 123456789")
         self.assertFalse(self.advisor.calls)
-        self.assertIsNone(message.view)
-        self.assertIn("对话服务暂时不可用", str(message))
+        self.assertEqual([a["label"] for a in message.view["actions"]], ["会议列表", "当前状态", "授权中心"])
         self.assertIn("reason=timeout", "\n".join(logs.output))
         self.assertEqual(
             self.store.db.execute(
@@ -517,7 +529,7 @@ class BotServiceTests(unittest.TestCase):
         with self.assertLogs("bot.service", level="WARNING") as logs:
             message = self.say("hi")
         self.assertEqual(len(self.model.calls), 2)
-        self.assertIn("我可以帮你", str(message))
+        self.assertIn("会议进行时", str(message))
         self.assertTrue(any("attempt=1" in line for line in logs.output))
 
     def test_non_transient_model_failure_is_not_retried(self):
@@ -527,7 +539,7 @@ class BotServiceTests(unittest.TestCase):
         with self.assertLogs("bot.service", level="WARNING"):
             message = self.say("hi")
         self.assertEqual(len(self.model.calls), 1)
-        self.assertIn("对话服务暂时不可用", str(message))
+        self.assertIn("会议进行时", str(message))
 
     def test_consecutive_transient_failures_stop_after_two_attempts(self):
         self.model.intent = [
@@ -537,7 +549,7 @@ class BotServiceTests(unittest.TestCase):
         with self.assertLogs("bot.service", level="WARNING") as logs:
             message = self.say("hi")
         self.assertEqual(len(self.model.calls), 2)
-        self.assertIn("对话服务暂时不可用", str(message))
+        self.assertIn("会议进行时", str(message))
         self.assertEqual(
             sum("bot model call failed" in line for line in logs.output), 2
         )
@@ -545,194 +557,138 @@ class BotServiceTests(unittest.TestCase):
             sum("bot model unavailable" in line for line in logs.output), 1
         )
 
-    def test_authorization_card_continues_original_target_without_text(self):
-        self.advisor.notifications = [
-            {
-                "uuid": "n-auth",
-                "recipient": "ou_A",
-                "kind": "operation.authorization_required",
-                "payload": json.dumps(
-                    {
-                        "action": "join",
-                        "arguments": {"meeting_no": "123456789", "instance_key": "one"},
-                        "error": {
-                            "code": "authorization_required",
-                            "missing_credentials": [
-                                {
-                                    "provider": "feishu",
-                                    "authorize_url": "https://auth.example/one",
-                                }
-                            ],
-                        },
-                    }
-                ),
-            }
-        ]
-        self.bot.poll_once()
-        message = self.transport.dms[-1][1]
-        resume = next(a for a in message.view["actions"] if a["label"] == "检查并继续")
-        self.click(resume)
-        self.bot.process_once()
-        self.click(resume, event="resume-repeat")
+    def test_authorization_failure_opens_fresh_B_without_resuming_original_write(self):
+        for error in [{"code": "authorization_required", "authorize_url": "https://old.example"},
+                      {"code": "authorization_required", "missing_credentials": [{"provider": "jira"}]}]:
+            card = self.bot._notification_view("operation.authorization_required", {
+                "action": "join", "arguments": {"meeting_no": "123456789"}, "error": error}, "ou_A")
+            self.assertEqual(card["title"], "授权中心")
+            self.bot._send(card, "ou_A", self.bot.scope("ou_A"))
+            self.counter += 1
+            self.click(card["actions"][0], event=f"continue-{self.counter}")
+            self.bot.process_once()
+            self.assertEqual([a["label"] for a in self.transport.dms[-1][1].view["actions"]],
+                             ["会议列表", "当前状态", "授权中心"])
+            self.assertEqual(self.advisor.calls, [])
+
+    def test_missing_credentials_show_A_before_model_for_every_text(self):
+        for configured in [{"feishu": False, "jira": True, "nsdp": True},
+                           {"feishu": True, "jira": False, "nsdp": False},
+                           {"feishu": False, "jira": False, "nsdp": False}]:
+            self.advisor.configured = configured
+            for text in ["随便说话", "状态", "上线 123456789", "授权中心"]:
+                card = self.say(text)
+                self.assertEqual([a["label"] for a in card.view["actions"]], ["开通会参谋"])
+                self.assertIn("官网", card.view["text"])
+                self.assertIn("laptop", card.view["text"])
+                self.assertIn("OAuth", card.view["footer"])
+        self.assertEqual(self.model.calls, [])
+        self.assertEqual(self.advisor.calls, [])
+
+    def test_open_B_and_continue_recheck_missing_items_then_reach_D_without_NSdp(self):
+        self.advisor.configured = {"feishu": False, "jira": False, "nsdp": False}
+        a = self.say("hi")
+        self.click(a.view["actions"][0]); self.bot.process_once()
+        b = self.transport.dms[-1][1]
+        self.assertEqual(b.view["title"], "授权中心")
+        self.assertEqual([i["text"] for i in b.view["items"]], ["🔴"] * 3)
+        old_url = b.view["items"][0]["actions"][0]["url"]
+        self.advisor.configured["feishu"] = True
+        self.click(b.view["actions"][0], event="continue-missing"); self.bot.process_once()
+        b2 = self.transport.dms[-1][1]
+        self.assertEqual([i["text"] for i in b2.view["items"]], ["🟢", "🔴", "🔴"])
+        self.assertNotEqual(b2.view["items"][0]["actions"][0]["url"], old_url)
+        self.advisor.configured["jira"] = True
+        self.click(b2.view["actions"][0], event="continue-ready"); self.bot.process_once()
+        d = self.transport.dms[-1][1]
+        self.assertEqual([a["label"] for a in d.view["actions"]], ["会议列表", "当前状态", "授权中心"])
+        self.assertEqual(self.advisor.calls, [])
+        self.assertEqual(self.model.calls, [])
+
+    def test_precise_status_and_navigation_bypass_the_model(self):
+        for text, title in [("状态", "当前状态"), ("当前状态", "当前状态"),
+                            ("会议列表", "会议列表"), ("授权中心", "授权中心")]:
+            self.assertEqual(self.say(text).view["title"], title)
+        self.assertEqual(self.model.calls, [])
+
+    def test_E_combines_owned_meetings_approvals_and_subscription(self):
+        card = self.say("状态")
+        text = "\n".join(i["text"] for i in card.view["items"])
+        self.assertIn("我上线的会议", text)
+        self.assertIn("订阅者：ou\\_B", text)
+        self.assertIn("我订阅的会议", text)
+        self.assertIn("已订阅", text)
+        names = {a["action"] for i in card.view["items"] for a in i["actions"]}
+        self.assertTrue({"end", "approve", "deny", "unsubscribe"} <= names)
+        self.assertIn("查询于", card.view["footer"])
+
+    def test_E_approval_button_still_works_after_Jira_disappears(self):
+        card = self.say("状态")
+        approve = next(a for i in card.view["items"] for a in i["actions"] if a["action"] == "approve")
+        self.advisor.configured["jira"] = False
+        self.click(approve); self.bot.process_once()
+        self.assertEqual(self.advisor.calls[-1][2], "approve")
+
+    def test_menu_summons_fresh_E_after_old_cards_expire_and_model_fails(self):
+        old = self.say("状态")
+        self.now += 601
+        self.advisor.configured["jira"] = False
+        self.model.intent = ModelUnavailable("down")
+        for event in ("menu-one", "menu-two"):
+            self.bot.handle_menu("ou_A", "status", event, tenant="tenant-one")
+            self.assertTrue(self.bot.process_once())
+        self.assertEqual(self.transport.dms[-1][1].view["title"], "当前状态")
+        self.assertNotEqual(self.transport.dms[-1][1].view["actions"][0]["value"], old.view["actions"][0]["value"])
+        self.assertEqual(self.model.calls, [])
+        self.assertEqual(self.advisor.calls, [])
+        self.bot.handle_menu("ou_A", "status", "menu-two", tenant="tenant-one")
         self.assertFalse(self.bot.process_once())
-        self.assertEqual(
-            self.advisor.calls[-1][3],
-            {"meeting_no": "123456789", "instance_key": "one"},
-        )
+        self.bot.handle_menu("ou_A", "join", "forged")
+        self.assertFalse(self.bot.process_once())
 
-    def test_authorization_card_renders_http_intranet_manage_links(self):
-        self.advisor.notifications = [
-            {
-                "uuid": "n-auth-http",
-                "recipient": "ou_A",
-                "kind": "operation.authorization_required",
-                "payload": json.dumps(
-                    {
-                        "action": "join",
-                        "arguments": {"meeting_no": "123456789"},
-                        "error": {
-                            "code": "authorization_required",
-                            "missing_credentials": [
-                                {
-                                    "provider": "nsdp",
-                                    "manage_url": (
-                                        "http://meetingadvisor-admin.nioint.com"
-                                        "/credentials/manage?state=a"
-                                    ),
-                                },
-                                {
-                                    "provider": "jira",
-                                    "manage_url": (
-                                        "http://meetingadvisor-admin.nioint.com"
-                                        "/credentials/manage?state=a"
-                                    ),
-                                },
-                            ],
-                        },
-                    }
-                ),
-            }
-        ]
-        self.bot.poll_once()
-        message = self.transport.dms[-1][1]
-        links = {
-            item["label"]: item["url"]
-            for item in message.view["actions"]
-            if item.get("url")
-        }
-        self.assertEqual(
-            links,
-            {
-                "打开凭据管理": (
-                    "http://meetingadvisor-admin.nioint.com/credentials/manage?state=a"
-                ),
-            },
-        )
-        self.assertEqual(
-            [item["label"] for item in message.view["actions"]],
-            ["打开凭据管理", "检查并继续"],
-        )
-        self.assertIn("链接 10 分钟内有效", message.view["text"])
+    def test_E_shows_denied_subscription_without_cancel_button_and_has_empty_state(self):
+        self.advisor.sessions = []
+        self.advisor.my_subscriptions = lambda actor: {"subscriptions": [{
+            "request_no": 9, "state": "denied", "title": "评审", "meeting_no": "123456789",
+            "owner_name": "李明"}]}
+        e = self.say("状态")
+        self.assertIn("李明", e.view["items"][0]["text"])
+        self.assertIn("未获批准", e.view["items"][0]["text"])
+        self.assertEqual(e.view["items"][0]["actions"], [])
+        self.advisor.my_subscriptions = lambda actor: {"subscriptions": []}
+        e = self.say("状态")
+        self.assertEqual(e.view["items"], [])
+        self.assertIn("当前没有", e.view["text"])
 
-    def test_authorization_card_introduces_bot_when_feishu_missing(self):
-        self.advisor.notifications = [
-            {
-                "uuid": "n-auth-intro",
-                "recipient": "ou_A",
-                "kind": "operation.authorization_required",
-                "payload": json.dumps(
-                    {
-                        "action": "join",
-                        "arguments": {"meeting_no": "123456789"},
-                        "error": {
-                            "code": "authorization_required",
-                            "missing_credentials": [
-                                {
-                                    "provider": "feishu",
-                                    "authorize_url": "https://auth.example/join",
-                                },
-                                {
-                                    "provider": "jira",
-                                    "manage_url": "https://auth.example/credentials/manage",
-                                },
-                            ],
-                        },
-                    }
-                ),
-            }
-        ]
-        self.bot.poll_once()
-        message = self.transport.dms[-1][1]
-        self.assertEqual(message.view["title"], "开始使用会参谋")
-        self.assertIn("只能在 laptop 上使用", message.view["text"])
-        self.assertIn("不支持手机", message.view["text"])
-        self.assertIn("参会者无需安装客户端", message.view["text"])
-        self.assertNotIn("采集", message.view["text"])
-        self.assertEqual(
-            [item["label"] for item in message.view["actions"]],
-            ["授权飞书", "打开凭据管理", "检查并继续"],
-        )
+    def test_opening_B_does_not_put_links_into_model_context(self):
+        self.say("授权中心")
+        self.say("随便聊聊")
+        self.assertNotIn("state=", json.dumps(self.model.calls[-1], ensure_ascii=False))
 
-    def test_authorization_card_without_feishu_has_no_intro(self):
-        self.advisor.notifications = [
-            {
-                "uuid": "n-auth-no-intro",
-                "recipient": "ou_A",
-                "kind": "operation.authorization_required",
-                "payload": json.dumps(
-                    {
-                        "action": "join",
-                        "arguments": {"meeting_no": "123456789"},
-                        "error": {
-                            "code": "authorization_required",
-                            "missing_credentials": [
-                                {
-                                    "provider": "jira",
-                                    "manage_url": "https://auth.example/credentials/manage",
-                                }
-                            ],
-                        },
-                    }
-                ),
-            }
-        ]
-        self.bot.poll_once()
-        message = self.transport.dms[-1][1]
-        self.assertEqual(message.view["title"], "需要完成授权")
-        self.assertNotIn("laptop", message.view["text"])
-        self.assertIn("请打开凭据管理页面提交缺失的凭据", message.view["text"])
+    def test_B_renders_three_url_buttons_and_one_durable_continue_callback(self):
+        from bot.render import render
+        b = self.say("授权中心")
+        card = render(b)
+        encoded = json.dumps(card.content)
+        self.assertEqual(card.msg_type, "interactive")
+        self.assertEqual(card.content["schema"], "2.0")
+        self.assertEqual(encoded.count('"type": "open_url"'), 3)
+        self.assertEqual(encoded.count('"type": "callback"'), 1)
+        self.assertIn("#form-jira", encoded)
+        self.assertIn("#form-nsdp", encoded)
+        buttons = self.store.db.execute("SELECT actions FROM cards").fetchall()
+        callbacks = json.loads(buttons[-1][0])
+        self.assertEqual([a["action"] for a in callbacks.values()], ["onboarding-continue"])
 
-    def test_authorization_card_lists_unrenderable_links_as_copyable_text(self):
-        self.advisor.notifications = [
-            {
-                "uuid": "n-auth-fallback",
-                "recipient": "ou_A",
-                "kind": "operation.authorization_required",
-                "payload": json.dumps(
-                    {
-                        "action": "join",
-                        "arguments": {"meeting_no": "123456789"},
-                        "error": {
-                            "code": "authorization_required",
-                            "missing_credentials": [
-                                {
-                                    "provider": "nsdp",
-                                    "manage_url": "javascript:alert(1)",
-                                },
-                                {"provider": "jira"},
-                            ],
-                        },
-                    }
-                ),
-            }
-        ]
-        self.bot.poll_once()
-        message = self.transport.dms[-1][1]
-        self.assertFalse(any(a.get("url") for a in message.view["actions"]))
-        text = message.view["text"]
-        self.assertIn("打开凭据管理：`javascript:alert(1)`", text)
-        self.assertIn("打开凭据管理：链接不可用", text)
-        self.assertNotIn("链接 10 分钟内有效", text)
+    def test_meeting_list_reflects_approved_or_requested_subscription(self):
+        self.advisor.meetings[0]["is_organizer"] = False
+        for state, label in [("requested", "撤回申请"), ("approved", "退订")]:
+            self.advisor.my_subscriptions = lambda actor: {"subscriptions": [{
+                "instance_key": "occurrence-0", "request_no": 9, "state": state}]}
+            card = self.say("会议列表")
+            button = card.view["items"][0]["actions"][0]
+            self.assertEqual(button["label"], label)
+            self.assertEqual(button["arguments"], {"request_no": 9})
 
     def test_notification_claim_prevents_repeated_delivery(self):
         self.advisor.notifications = [
@@ -875,7 +831,8 @@ class BotServiceTests(unittest.TestCase):
         )
         message = self.say("如何订阅")
         self.assertEqual(message.msg_format, "markdown")
-        self.assertIn("**说明**", message.view["text"])
+        self.assertIn("会议进行时", message.view["text"])
+        self.assertNotIn("**说明**", message.view["text"])
 
     def test_plain_message_sends_text_and_persists_no_card(self):
         self.bot._send(

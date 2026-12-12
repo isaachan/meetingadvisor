@@ -13,6 +13,20 @@ from bot.runtime import DialogueStore
 
 
 class ContextTests(unittest.TestCase):
+    def test_background_card_refresh_cannot_replace_a_newer_navigation_snapshot(self):
+        store = DialogueStore(clock=lambda: 100)
+        self.addCleanup(store.close)
+        store.enqueue("one", "scope", "actor", "msg", "text", {})
+        previous = {"items": [{"id": "meeting-one", "allowed": ["join"]}]}
+        store.set_snapshot("scope", 0, previous)
+        # User opens the home while a background source-card query is in flight.
+        current = {"items": []}
+        store.set_snapshot("scope", 0, current)
+        refreshed = {"items": [{"id": "meeting-one", "allowed": ["end"]}]}
+        self.assertFalse(store.set_snapshot("scope", 0, refreshed, expected_snapshot=previous))
+        self.assertEqual(store.context("scope")[1], current)
+        self.assertTrue(store.set_snapshot("scope", 0, refreshed, expected_snapshot=current))
+
     def test_recent_history_persists_but_expires_and_is_bounded(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "private" / "bot.sqlite3"

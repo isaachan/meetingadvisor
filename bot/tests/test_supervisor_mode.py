@@ -72,20 +72,21 @@ class SupervisorDialogueTests(unittest.TestCase):
                  '停止 Supervisor 会议 123456789')
         self.assertEqual(self.advisor.calls[-1][2:], ('supervisor_end', {'session_id': 's-special-one'}))
 
-    def test_authorization_resume_preserves_mode_occurrence_and_double_click_identity(self):
+    def test_authorization_continue_does_not_replay_supervisor_creation(self):
         arguments = {'meeting_no': '123456789', 'instance_key': 'specific-occurrence'}
         card = self.bot._notification_view('operation.authorization_required', {
             'action': 'supervisor_join', 'arguments': arguments,
             'error': {'code': 'authorization_required', 'provider': 'feishu',
                       'authorize_url': 'https://auth/authorize'}}, 'ou_A')
         self.bot._send(card, 'ou_A', self.bot.scope('ou_A'))
-        button = next(a for a in self.transport.dms[-1][1].view['actions'] if a.get('action') == 'resume')
+        button = next(a for a in self.transport.dms[-1][1].view['actions'] if a.get('action') == 'onboarding-continue')
         self.bot.handle_card('ou_A', button['value'], 'first-click')
         self.bot.handle_card('ou_A', button['value'], 'second-click')
         self.bot.process_once()
-        self.assertEqual(self.advisor.calls[-1][2:], ('supervisor_join', arguments))
-        self.assertEqual(len(self.advisor.calls), 1)
-        self.assertFalse(self.bot.process_once())
+        self.assertEqual(self.advisor.calls, [])
+        self.assertTrue(self.bot.process_once())
+        self.assertEqual([a['label'] for a in self.transport.dms[-1][1].view['actions']],
+                         ['会议列表', '当前状态', '授权中心'])
 
     def test_notifications_and_replies_identify_mode_and_source(self):
         row = dict(self.special[0], uuid='reply-1', recipient_open_id='ou_A', kind='reply')

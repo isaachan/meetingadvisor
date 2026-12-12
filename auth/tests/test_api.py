@@ -91,6 +91,34 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)['status'], 'ok')
 
+    def test_credential_status_is_boolean_only_and_tracks_each_provider(self):
+        status, body, _ = self.get('/credentials/ou_A/status')
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {'feishu': False, 'jira': False, 'nsdp': False})
+        _, start = self.post('/authorize/start', {'open_id': 'ou_A'})
+        state = parse.parse_qs(parse.urlsplit(start['authorize_url']).query)['state'][0]
+        self.get('/oauth/callback?' + parse.urlencode({'code': 'c-1', 'state': state}))
+        self.service.jira_store.write('ou_A', 'secret-jira', now=self.clock())
+        _, body, headers = self.get('/credentials/ou_A/status')
+        self.assertEqual(json.loads(body), {'feishu': True, 'jira': True, 'nsdp': False})
+        self.assertNotIn('secret-jira', body)
+        self.assertNotIn('u-first', body)
+        self.assertEqual(headers['Cache-Control'], 'no-store')
+        self.service.nsdp_store.write('ou_A', 'secret-nsdp', now=self.clock())
+        self.assertTrue(json.loads(self.get('/credentials/ou_A/status')[1])['nsdp'])
+        self.service.invalidate_jira('ou_A')
+        self.assertFalse(json.loads(self.get('/credentials/ou_A/status')[1])['jira'])
+
+    def test_credential_status_reports_reauthorization_as_false(self):
+        self.service.store.write('ou_A', self.service.store.marker('ou_A', 'refreshing', None))
+        _, body, _ = self.get('/credentials/ou_A/status')
+        self.assertFalse(json.loads(body)['feishu'])
+
+    def test_credential_status_rejects_invalid_identity(self):
+        with self.assertRaises(error.HTTPError) as caught:
+            self.get('/credentials/not-an-open-id/status')
+        self.assertEqual(caught.exception.code, 400)
+
     def test_full_flow_over_http(self):
         status, start = self.post('/authorize/start', {'open_id': 'ou_A', 'intent': 'join:9'})
         self.assertEqual(status, 200)

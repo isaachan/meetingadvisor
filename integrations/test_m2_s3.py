@@ -74,6 +74,7 @@ class S3SubscriptionTests(unittest.TestCase):
     def subscribe(self, applicant, owner, meeting_no):
         """Subscribe as ``applicant``; the request number lives in the owner's
         approval DM (``同意 #N``), not in the applicant's own reply."""
+        self.bed.authorize(applicant)
         before = len(self.bed.bus.dms_to(owner))
         reply = self.bed.bus.user_says(self.bed.service, applicant,
                                        f'我想收到会议 {meeting_no} 的信息')
@@ -167,7 +168,7 @@ class S3SubscriptionTests(unittest.TestCase):
         bus.user_says(bed.service, 'ou_C', '结束会议')
 
     def my_subscriptions_card(self, open_id):
-        card = self.bed.bus.card_says(self.bed.service, open_id, '我的订阅', '我的订阅')
+        card = self.bed.bus.card_says(self.bed.service, open_id, '状态', '当前状态')
         self.assertIsNotNone(card, f'no subscriptions card for {open_id}')
         return card.view
 
@@ -190,7 +191,7 @@ class S3SubscriptionTests(unittest.TestCase):
 
         card = self.my_subscriptions_card('ou_H')
         self.assertEqual(card['items'], [])
-        self.assertEqual(card['text'], '当前没有待审批或已批准的订阅。')
+        self.assertEqual(card['text'], '当前没有上线的会议或订阅。')
 
     def test_ended_session_refuses_subscription(self):
         bed, bus = self.bed, self.bed.bus

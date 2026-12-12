@@ -1,5 +1,7 @@
 # 待办
 
+- [x] **T63 · 按 A–E 简化示意图重做 Bot 交付流程**（2026-12-12 本地实现与验证完成，未部署）：统一 OAuth/Jira 开通门与 A/D 兜底、B 授权中心及三项红绿灯、C 现有授权网页、E 聚合上线与订阅状态；保留会议列表、可靠回调与审批权限，支持确定性召唤状态。不做旧数据迁移，不修改 Prod／官网。任务拆解、接口与验收见 [BOT_DELIVERY_A_E.md](docs/plans/BOT_DELIVERY_A_E.md)。
+
 - [x] **T62 · 飞书交付流程互动网站**（2026-12-11 完成）：在 `studies/feishu-card-journey-site` 实现无后端互动原型，明确标注飞书卡片、普通网页、原生确认弹窗和原型控制台；覆盖开启、飞书/Jira 配置、订阅审批、未来建议分发、连接恢复、菜单／文字召唤新卡、过期和旧对象保护。只使用模拟数据，不接收真实 token。12 项网站流程测试及原全量 1074 项（含 integration，7 项按环境跳过）无失败，模块语法、HTML/DOM 引用和静态 HTTP 检查通过；已检查，无额外重构必要。已通过 Sites 私密发布，地址与运行说明见 [README](studies/feishu-card-journey-site/README.md)；浏览器预览通道不可用，视觉与浏览器点击尚待验收。实现、验证及文档合为一个任务、一次 commit。
 
 - [x] **T61 · A1/A2 飞书原生卡片发送 demo**（2026-12-11 完成本地实现）：在 `studies/feishu-card-layout` 提供独立标准库 Python 程序，接收 app id、app secret、接收人 open id 和 A1/A2 卡片编号，直接发送 JSON 2.0 原生卡片；支持 `--dry-run` 和环境变量 secret，错误输出脱敏、不自动重发。仅验证卡片呈现，按钮使用演示链接，不接入会议业务或注册回调监听。运行与真实客户端走查见 [README](studies/feishu-card-layout/README.md)。新增 8 项离线测试；全量 15 组 1074 项（含 integration 49 项，按环境共跳过 7 项）无失败；demo Ruff/Pyright 通过。已检查，无额外重构必要；真实飞书呈现待使用者填入凭据后验收。实现、验证及文档合为一个任务、一次 commit。

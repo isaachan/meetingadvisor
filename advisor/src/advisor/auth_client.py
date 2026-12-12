@@ -65,6 +65,30 @@ class HttpAuthClient:
                             {'open_id': open_id, 'intent': intent})
         return result['authorize_url']
 
+    def credential_status(self, open_id):
+        try:
+            result = self._call('GET', f'/credentials/{parse.quote(open_id, safe="")}/status')
+            if set(result) != {'feishu', 'jira', 'nsdp'} or any(
+                    type(value) is not bool for value in result.values()):
+                raise ValueError('invalid credential status')
+            return result
+        except (error.HTTPError, error.URLError, OSError, ValueError, TypeError) as exc:
+            raise AuthUnavailable('credential_status') from exc
+
+    def authorization_center(self, open_id):
+        try:
+            result = {'authorize_url': self.authorize_url(open_id, 'bot:onboarding'),
+                      'manage_url': self.credentials_manage_url(open_id)}
+            for url in result.values():
+                if not isinstance(url, str):
+                    raise ValueError('invalid authorization link')
+                parsed = parse.urlsplit(url)
+                if parsed.scheme not in ('http', 'https') or not parsed.netloc or any(c.isspace() for c in url):
+                    raise ValueError('invalid authorization link')
+            return result
+        except (error.HTTPError, error.URLError, OSError, ValueError, KeyError) as exc:
+            raise AuthUnavailable('authorization_center') from exc
+
     # -- NSDP provider (CONTRACT_AUTH §8) -------------------------------------
 
     def credentials_manage_url(self, open_id):

@@ -3,7 +3,7 @@ import unittest
 from urllib import request
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from test_bed import TestBed, http_get_json
+from test_bed import TestBed, http_get_json, wait_until
 
 OPENER = request.build_opener(request.ProxyHandler({}))
 
@@ -15,8 +15,12 @@ class CredentialsManageIntegrationTests(unittest.TestCase):
 
     def manage_url(self, text):
         card = self.bed.bus.user_says(self.bed.service, 'ou_A', text)
-        self.assertEqual(card.view['title'], '凭据管理')
-        return next(a['url'] for a in card.view['actions'] if a.get('url'))
+        if card.view['title'] != '授权中心':
+            self.bed.service.handle_card('ou_A', card.view['actions'][0]['value'], 'open-center')
+            self.assertTrue(wait_until(lambda: any(getattr(m, 'view', None) and m.view['title'] == '授权中心'
+                for _, m in self.bed.bus.dms)))
+            card = next(m for _, m in reversed(self.bed.bus.dms) if getattr(m, 'view', None) and m.view['title'] == '授权中心')
+        return card.view['items'][1]['actions'][0]['url']
 
     def test_natural_language_opens_both_forms(self):
         url = self.manage_url('凭据管理')

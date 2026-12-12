@@ -226,6 +226,17 @@ class AdvisorApi:
             raise ApiError(409, 'auth_unavailable', 'auth node unreachable') from None
         return {'manage_url': url}
 
+    def bot_credentials(self, owner, *, links=False):
+        if not isinstance(owner, str) or not owner:
+            raise ApiError(400, 'bad_message', 'open_id required')
+        try:
+            result = {'configured': self.auth.credential_status(owner)}
+            if links:
+                result.update(self.auth.authorization_center(owner))
+            return result
+        except AuthUnavailable:
+            raise ApiError(409, 'auth_unavailable', 'auth node unreachable') from None
+
     # -- sessions ------------------------------------------------------------
 
     def list_sessions(self, owner):
@@ -254,9 +265,16 @@ class AdvisorApi:
 
     def session_status(self, session_id):
         try:
-            return self.store.status(session_id, now=self.clock())
+            result = self.store.status(session_id, now=self.clock())
         except StorageError:
             raise ApiError(404, 'not_found', 'unknown session') from None
+        for sub in result.get('subscriptions', []):
+            try:
+                profile = self.auth.user_profile(sub['subscriber_open_id']) or {}
+            except AuthUnavailable:
+                profile = {}
+            sub['subscriber_name'] = profile.get('name')
+        return result
 
     def end_session(self, session_id, body):
         owner = body.get('owner_open_id')
@@ -510,7 +528,18 @@ class AdvisorApi:
     def list_subscriptions(self, subscriber):
         if not isinstance(subscriber, str) or not subscriber:
             raise ApiError(400, 'bad_message', 'subscriber_open_id required')
-        return {'subscriptions': self.store.subscriptions_for_subscriber(subscriber)}
+        rows = self.store.subscriptions_for_subscriber(subscriber)
+        names = {}
+        for row in rows:
+            owner = row['owner_open_id']
+            if owner not in names:
+                try:
+                    profile = self.auth.user_profile(owner) or {}
+                except AuthUnavailable:
+                    profile = {}
+                names[owner] = profile.get('name') or owner
+            row['owner_name'] = names[owner]
+        return {'subscriptions': rows}
 
     def pending_outbox(self, limit):
         try:
@@ -732,6 +761,8 @@ def build_api_server(api: AdvisorApi, host='127.0.0.1', port=8380,
                 self._run(lambda: (api.gui_sessions(self._bearer_token()), False))
             elif parsed.path == '/bot/operations/pending':
                 self._run(lambda: ({'operations': api.bot_control.control.pending_operations()}, False))
+            elif parsed.path == '/bot/credentials':
+                self._run(lambda: (api.bot_credentials(query.get('open_id', [None])[0]), False))
             elif parsed.path == '/bot/notifications/pending':
                 self._run(lambda: ({'notifications': api.bot_control.control.notifications(
                     now=api.clock())}, False))
@@ -776,6 +807,8 @@ def build_api_server(api: AdvisorApi, host='127.0.0.1', port=8380,
             if parsed.path.startswith('/bot/'):
                 def bot_action():
                     body = self._read_json()
+                    if parsed.path == '/bot/authorization-center':
+                        return api.bot_credentials(body.get('open_id'), links=True), False
                     if parsed.path == '/bot/operations':
                         return api.bot_control.enqueue(body), False
                     if parsed.path.startswith('/bot/operations/') and parsed.path.endswith('/execute'):

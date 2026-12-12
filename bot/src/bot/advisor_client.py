@@ -79,6 +79,13 @@ class AdvisorClient:
             "POST", "/credentials/manage-url", {"open_id": owner_open_id}
         )["manage_url"]
 
+    def credential_status(self, open_id):
+        from urllib.parse import quote
+        return self._call("GET", "/bot/credentials?open_id=" + quote(open_id, safe=""))["configured"]
+
+    def authorization_center(self, open_id):
+        return self._call("POST", "/bot/authorization-center", {"open_id": open_id})
+
     def list_sessions(self, owner_open_id):
         return self._call("GET", f"/sessions?owner_open_id={owner_open_id}")
 

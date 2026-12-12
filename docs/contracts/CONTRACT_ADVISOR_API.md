@@ -2,6 +2,8 @@
 
 # Advisor 内部 API 契约（bot ↔ advisor）
 
+> **v2.21（2026-12-12，T63）**：新增 Bot 交付接口，详见下方 §13；`GET /subscriptions` 的每项追加 `instance_key`、`owner_open_id`、`owner_name`，供列表订阅态和 E 负责人展示；`GET /sessions/{id}/status` 的订阅者追加可空 `subscriber_name`。姓名读取失败回退 ID，不改变审批权限、订阅状态或会话过滤。
+
 > **v2.20（2026-12-11，T60）**：`GET /subscriptions?subscriber_open_id=...`（§7.0）只返回未结束会话上的订阅。会话 `ended` 后订阅行保留为历史数据但不再返回；`draining` 会话中的订阅仍视为现行（列出且可退订）。见 [INCIDENT_2026-12-11](../plans/INCIDENT_2026-12-11_my-subscriptions-lists-ended-sessions.md)。
 
 > **v2.19（2026-12-11，T57）**：`authorization_required` 的凭据项不再返回一次性 `submit_url`，改为 `manage_url`（合并凭据管理页，10 分钟内有效、可重复提交）。入会缺 Jira 由 advisor 签发 manage 链接；会中 NSDP/Jira 401 的重新授权 DM 也改用同一页面。见 [CONTRACT_AUTH v1.13 §10](CONTRACT_AUTH.md)。
@@ -548,3 +550,13 @@ T39：原有 ended／真实音频条件不变，只增加 `is_supervisor_session
 - `suggestions`：合格会话中 `kind='reply' AND channel='local'` 的 `COUNT(DISTINCT answer_uuid)`。
 - 包含 supervisor 等所有账号的真实会议；不返回 owner、会议号、标题、建议正文或凭据。
 - 官网服务器每 30 分钟拉取并原子写入 `stats/stats.json`；失败保留上一份。完整口径与回滚见 [PUBLIC_STATS](../plans/PUBLIC_STATS.md)。
+
+
+## 13. Bot A–E 交付入口（T63）
+
+- `GET /bot/credentials?open_id=ou_A`：返回 `{"configured":{"feishu":true,"jira":true,"nsdp":false}}`；只含布尔状态，读取 auth §v1.15，不生成页面链接，不通过日历查询推断授权。
+- `POST /bot/authorization-center`，JSON `{"open_id":"ou_A"}`：返回相同 `configured`，追加 `authorize_url` 与 `manage_url`。前者是 OAuth，后者是可重复提交的合并凭据页，链接 TTL 10 分钟。Bot 以 `#form-jira`／`#form-nsdp` 定位对应表单。链接仅用于卡片跳转，不写入模型上下文。
+- 身份缺失／类型非法返回 400 `bad_message`；auth 读取或链接签发不可用返回 409 `auth_unavailable`，不把未知状态当作已开通或缺失。
+- 文本缺 OAuth/Jira 时 Bot 回 A；B「继续」重新检查后回 B/D，不自动重放旧操作。NSDP 可选，订阅者也统一通过此 Bot 门；advisor 的会话、订阅权限与幂等操作接口不因展示状态而放宽。
+- E 由现有 sessions/status/subscriptions 聚合，每次查询新发卡片。菜单与已展示卡片的状态／下线／退订／审批不要求重新提供 Jira；服务端仍按 owner/subscriber 校验权限。
+- 需要 auth 0.1.10、advisor 0.1.18、bot 0.1.14 同批发布。无 DB schema 变更或旧数据迁移。

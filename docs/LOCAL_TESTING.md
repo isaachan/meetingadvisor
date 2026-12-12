@@ -66,7 +66,7 @@ python3 -m venv .venv
 
 ## 4. 走查清单（S1–S5）
 
-1. **首次授权（S1）**：飞书里小A 对 bot 发 `入会 <9位会议号>` → bot 回授权链接 → **电脑浏览器**打开完成飞书授权 → 回飞书**重发** `入会 <会议号>` → 收到 recorder 启动命令。
+1. **首次授权（S1）**：飞书里小A 任意私聊 Bot → A 点「开通会参谋」→ B 分别开通飞书 OAuth 与 Jira（NSDP 可选）→ 网页完成后返回 B 点「继续」→ D 点「会议列表」选择上线 → 打开桌面客户端连接本场会议。
 2. **采集**：新开终端粘贴执行命令（`--url ws://127.0.0.1:8400/ingest`）→ 开一场真的飞书会议并放声音（或本机播放音频）→ 观察上行统计行。
 3. **回答（S2）**：说话数秒～数十秒内，小A 在飞书收到会参谋回答（当前为 fake 模型的"网关合成回答"；opencode 则为真实 GLM）。
 4. **订阅（S3）**：小B 对 bot 发 `我想收到会议 <会议号> 的信息` → 小A 收到审批请求 → `同意 #N` → 之后小B 与小A 同时收到回答；`撤销 #N` 止血。
@@ -84,6 +84,6 @@ python3 -m venv .venv
 
 在 `scripts/local.env` 独立配置 `BOT_LLM_BASE_URL`、`BOT_LLM_MODEL`、`BOT_LLM_API_KEY`；模型需支持 Chat Completions 的 tools/tool_calls。与 REMOTE_BACKEND、OpenCode 模型及凭据无关。local-up 现在检查这些变量，Bot 数据位于 `data/bot/dialogue.sqlite3`。
 
-飞书后台启用卡片回传交互长连接并发布应用。私聊发送一句自然语言，从单张列表卡片点击入会；缺授权时完成页面授权，再点「检查并继续」。检查对应会议 item 更新、入会结果、暂停／恢复和最终停止通知，以及听会 reply 的 Markdown。不要同时开启同应用的 study 探针。
+飞书后台启用卡片回传交互长连接并发布应用。私聊未开通用户显示 A；完成 B/C 的 OAuth＋Jira 后点「继续」进入 D，再从列表上线。配置原生菜单事件 `application.bot.menu_v6` 与 `status`／`meetings`／`credentials` event key，检查旧卡过期后仍能召唤 E。检查对应会议 item 更新、入会结果、暂停／恢复和最终停止通知，以及听会 reply 的 Markdown。不要同时开启同应用的 study 探针。
 
 离线集成验收：`.venv-local/bin/python -m unittest discover -s integrations -p test_bot_dialogue.py -v`。该用例调用本地模型 API 桩，不依赖真实模型供应商或飞书账户。

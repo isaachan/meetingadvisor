@@ -270,6 +270,24 @@ class AuthService:
 
     # -- Combined credential management page (T42) -----------------------------
 
+    def credential_status(self, open_id):
+        """Usable OAuth and supplied personal credentials, without token values."""
+        if not valid_open_id(open_id):
+            raise AuthError('oauth_invalid_open_id')
+        configured = {}
+        for provider, getter in (('feishu', self.get_valid_token),
+                                 ('jira', self.get_jira_token),
+                                 ('nsdp', self.get_nsdp_token)):
+            try:
+                getter(open_id)
+            except AuthError as exc:
+                if exc.reason not in ('oauth_not_authorized', 'oauth_reauthorization_required'):
+                    raise
+                configured[provider] = False
+            else:
+                configured[provider] = True
+        return configured
+
     def credentials_manage_start(self, open_id):
         """One short-lived link to a page that updates NSDP and Jira tokens."""
         if not valid_open_id(open_id):

@@ -43,6 +43,15 @@ class FakeAuth:
             raise AuthUnavailable('test')
         return f'https://auth.internal/credentials/manage?state={open_id}'
 
+    def credential_status(self, open_id):
+        if self.mode == 'auth_down':
+            raise AuthUnavailable('test')
+        return {'feishu': self.mode != 'missing', 'jira': True, 'nsdp': True}
+
+    def authorization_center(self, open_id):
+        return {'authorize_url': self.authorize_url(open_id),
+                'manage_url': self.credentials_manage_url(open_id)}
+
     def user_profile(self, open_id):
         if self.mode == 'auth_down':
             raise AuthUnavailable('test')
@@ -993,6 +1002,25 @@ class MeetingsApiTests(ApiBase):
 
 
 class CredentialsManageTests(ApiBase):
+    def test_bot_status_does_not_expose_tokens_or_create_links(self):
+        status, body = self.get('/bot/credentials?open_id=ou_A')
+        self.assertEqual(status, 200)
+        self.assertEqual(body, {'configured': {'feishu': True, 'jira': True, 'nsdp': True}})
+
+    def test_bot_center_has_all_statuses_and_both_types_of_link(self):
+        self.auth.mode = 'missing'
+        status, body = self.post('/bot/authorization-center', {'open_id': 'ou_A'})
+        self.assertEqual(status, 200)
+        self.assertFalse(body['configured']['feishu'])
+        self.assertIn('authorize_url', body)
+        self.assertIn('manage_url', body)
+        self.assertNotIn('token', body)
+
+    def test_bot_center_requires_identity_and_reports_auth_outage(self):
+        self.assertEqual(self.post_error('/bot/authorization-center', {})[0], 400)
+        self.auth.mode = 'auth_down'
+        self.assertEqual(self.get_error('/bot/credentials?open_id=ou_A')[1]['error']['code'], 'auth_unavailable')
+
     def test_mints_manage_link(self):
         status, body = self.post('/credentials/manage-url', {'open_id': 'ou_A'})
         self.assertEqual(status, 200)

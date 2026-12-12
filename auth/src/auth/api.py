@@ -341,6 +341,16 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self._reply_page(200, _manage_page(state, saved=saved, configured=configured))
             return
+        if parsed.path.startswith('/credentials/') and parsed.path.endswith('/status'):
+            open_id = parsed.path[len('/credentials/'):-len('/status')]
+            try:
+                result = self._service().credential_status(open_id)
+            except AuthError as exc:
+                status, payload = _api_error(exc)
+                self._reply_json(status, payload)
+                return
+            self._reply_json(200, result)
+            return
         if parsed.path.startswith('/credentials/') and parsed.path.endswith('/token'):
             open_id = parsed.path[len('/credentials/'):-len('/token')]
             query = parse.parse_qs(parsed.query, keep_blank_values=True)

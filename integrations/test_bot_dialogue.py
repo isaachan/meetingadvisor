@@ -122,22 +122,32 @@ class BotDialogueIntegrationTests(unittest.TestCase):
         )
         self.assertNotIn("test-key", json.dumps(self.requests[-1]))
 
-    def test_authorization_then_resume_original_item_without_text(self):
+    def test_A_B_C_D_flow_checks_both_required_credentials_without_replaying_join(self):
         bed = self.bed
-        # A literal meeting reference is supported through the model, without a legacy parser.
-        self.route = {
-            "action": "join",
-            "reply": "准备开启会参谋。",
-            "meeting_ref": "123456789",
-        }
-        bed.bus.user_says(bed.service, "ou_A", "请开启 123456789 的会参谋")
-        card = self.wait_card("开始使用会参谋")
+        bed.auto_personal_tokens = False
+        self.route = {"action": "join", "reply": "", "meeting_ref": "123456789"}
+        a = bed.bus.user_says(bed.service, "ou_A", "请开启 123456789 的会参谋")
+        self.assertEqual([x["label"] for x in a.view["actions"]], ["开通会参谋"])
+        self.assertEqual(self.requests, [])
+        bed.service.handle_card("ou_A", a.view["actions"][0]["value"], "open-center")
+        b = self.wait_card("授权中心")
+        self.assertEqual([x["text"] for x in b.view["items"]], ["🔴"] * 3)
         bed.authorize("ou_A")
-        resume = next(a for a in card.view["actions"] if a["label"] == "检查并继续")
-        bed.service.handle_card("ou_A", resume["value"], "resume-one")
-        self.wait_card("上线成功")
+        after = len(bed.bus.dms)
+        bed.service.handle_card("ou_A", b.view["actions"][0]["value"], "continue-missing-jira")
+        b2 = self.wait_card("授权中心", after=after)
+        self.assertEqual([x["text"] for x in b2.view["items"]], ["🟢", "🔴", "🔴"])
+        bed.token_submit("ou_A", "jira", "stub-jira-token")
+        bed.service.stop_polling(); bed.service.store.close(); self.restart_bot()
+        after = len(bed.bus.dms)
+        bed.service.handle_card("ou_A", b2.view["actions"][0]["value"], "continue-ready")
+        d = self.wait_card("你好，我是会参谋", after=after)
+        self.assertEqual([x["label"] for x in d.view["actions"]], ["会议列表", "当前状态", "授权中心"])
+        self.assertEqual(bed.advisor_db_read("SELECT session_id FROM sessions"), [])
+        self.assertEqual(self.requests, [])
+        result = bed.bus.user_says(bed.service, "ou_A", "请开启 123456789 的会参谋")
+        self.assertIn("已上线", result)
         self.assertEqual(len(self.requests), 1)
-        self.assertEqual(len(bed.advisor_db_read("SELECT session_id FROM sessions")), 1)
 
     def test_queued_operation_and_notification_survive_bot_downtime(self):
         bed = self.bed
@@ -168,6 +178,32 @@ class BotDialogueIntegrationTests(unittest.TestCase):
             )
         )
 
+    def test_E_approval_and_subscriber_status_use_live_advisor_data(self):
+        bed = self.bed
+        bed.authorize("ou_A"); bed.authorize("ou_B")
+        self.route = {"action": "join", "reply": "", "meeting_ref": "123456789"}
+        self.assertIn("已上线", bed.bus.user_says(bed.service, "ou_A", "上线 123456789"))
+        self.route = {"action": "subscribe", "reply": "", "meeting_ref": "123456789"}
+        self.assertIn("订阅申请", bed.bus.user_says(bed.service, "ou_B", "订阅 123456789"))
+        before = len(self.requests)
+        owner = bed.bus.user_says(bed.service, "ou_A", "状态")
+        self.assertEqual(owner.view["title"], "当前状态")
+        pending = next(i for i in owner.view["items"] if "待审批" in i["text"])
+        self.assertIn("用户", pending["text"])
+        approve = next(a for a in pending["actions"] if a["action"] == "approve")
+        after = len(bed.bus.dms)
+        bed.service.handle_card("ou_A", approve["value"], "approve-from-E")
+        self.wait_card("操作结果", after=after)
+        subscriber = bed.bus.user_says(bed.service, "ou_B", "状态")
+        item = subscriber.view["items"][0]
+        self.assertIn("负责人：用户", item["text"])
+        self.assertIn("已订阅", item["text"])
+        self.assertEqual(item["actions"][0]["label"], "退订")
+        self.assertEqual(len(self.requests), before, "current-state and approvals bypass the model")
+        bed.service.handle_menu("ou_B", "status", "summon-E")
+        self.assertTrue(wait_until(lambda: any(actor == "ou_B" and getattr(m, "view", None)
+            and m.view["title"] == "当前状态" for actor, m in bed.bus.dms)))
+
     def test_stop_button_on_joined_meeting_card(self):
         bed = self.bed
         bed.authorize("ou_A")
@@ -183,7 +219,7 @@ class BotDialogueIntegrationTests(unittest.TestCase):
         card = bed.bus.user_says(bed.service, "ou_A", "会议列表")
         item = card.view["items"][0]
         self.assertIn("会参谋：进行中", item["text"])
-        self.assertEqual([a["label"] for a in item["actions"]], ["离开"])
+        self.assertEqual([a["label"] for a in item["actions"]], ["下线"])
         stop = item["actions"][0]
         bed.service.handle_card("ou_A", stop["value"], "stop-click")
         self.wait_card("操作结果")
@@ -192,11 +228,14 @@ class BotDialogueIntegrationTests(unittest.TestCase):
         # 来源卡片随结果原地更新：上线后补「停止会参谋」，停止后恢复「上线」。
         self.assertTrue(wait_until(lambda: len(bed.bus.updates) >= 2), bed.bus.updates)
         joined = bed.bus.updates[0][1].view["items"][0]
-        self.assertIn("上线成功", joined["text"])
-        self.assertEqual([a["label"] for a in joined["actions"]], ["离开"])
+        self.assertIn("会参谋：进行中", joined["text"])
+        self.assertEqual([a["label"] for a in joined["actions"]], ["下线"])
         stopped = bed.bus.updates[-1][1].view["items"][0]
-        self.assertIn("操作结果", stopped["text"])
-        self.assertEqual([a["label"] for a in stopped["actions"]], ["上线"])
+        self.assertIn([a["label"] for a in stopped["actions"]], [[], ["上线"]])
+        self.assertTrue(wait_until(lambda: bed.service.advisor.session_status(
+            bed.advisor_db_read("SELECT session_id FROM sessions")[0][0])["phase"] == "ended"))
+        refreshed = bed.bus.user_says(bed.service, "ou_A", "会议列表")
+        self.assertEqual(refreshed.view["items"][0]["actions"][0]["label"], "上线")
 
     def test_supervisor_authorization_resume_and_normal_fanout_stay_separate(self):
         from contextlib import ExitStack
@@ -207,24 +246,14 @@ class BotDialogueIntegrationTests(unittest.TestCase):
         client._call('POST', '/admin/supervisors', {'login_name': 'ou_A', 'enabled': True},
                      idempotency_key='grant-mode-owner')
         self.route = {'action': 'supervisor_join', 'reply': '', 'meeting_ref': '123456789'}
+        bed.authorize('ou_B')
         rejected = bed.bus.user_says(bed.service, 'ou_B', '以 supervisor 身份上线 123456789')
         self.assertIn('尚未获授权', str(rejected))
-        bed.bus.user_says(bed.service, 'ou_A', '以 supervisor 身份上线 123456789')
-        authorization = self.wait_card('开始使用会参谋')
-        self.assertIn('Supervisor', str(authorization))
+        a = bed.bus.user_says(bed.service, 'ou_A', '以 supervisor 身份上线 123456789')
+        self.assertEqual([x['label'] for x in a.view['actions']], ['开通会参谋'])
         bed.authorize('ou_A')
-        # Continuation is persisted across a Bot restart; no new LLM routing call.
-        requests_before_resume = len(self.requests)
-        bed.service.stop_polling()
-        bed.service.store.close()
-        self.restart_bot()
-        resume = next(a for a in authorization.view['actions'] if a['label'] == '检查并继续')
-        after = len(bed.bus.dms)
-        bed.service.handle_card('ou_A', resume['value'], 'special-resume-one')
-        bed.service.handle_card('ou_A', resume['value'], 'special-resume-two')
-        created_notice = self.wait_card('上线成功', after=after)
+        created_notice = bed.bus.user_says(bed.service, 'ou_A', '以 supervisor 身份上线 123456789')
         self.assertIn('Supervisor', str(created_notice))
-        self.assertEqual(len(self.requests), requests_before_resume)
         client = bed.service.advisor
         special = client.list_supervisor_sessions('ou_A')['sessions'][0]
         self.assertTrue(special['is_supervisor_session'])

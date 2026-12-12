@@ -193,10 +193,19 @@ def run(
 
         return P2CardActionTriggerResponse({"toast": toast})
 
+    def on_menu(event):
+        data = event.event
+        if data is None or data.operator is None or data.operator.operator_id is None:
+            return
+        service.handle_menu(data.operator.operator_id.open_id, data.event_key,
+                            event.header.event_id,
+                            tenant=event.header.tenant_key or "")
+
     handler = (
         lark.EventDispatcherHandler.builder("", "")
         .register_p2_im_message_receive_v1(on_message)
         .register_p2_card_action_trigger(on_card)
+        .register_p2_application_bot_menu_v6(on_menu)
         .build()
     )
     client = lark.ws.Client(
