@@ -57,6 +57,12 @@ hr { border:0; border-top:1px solid var(--border); margin:2px 0; }
 .card-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .message-card[data-message] .card-actions .primary { flex-basis:100%; }
 .meeting-name { font-weight:600; }
+.meeting-row { display:grid; gap:4px; }
+.meeting-heading { display:flex; align-items:center; gap:12px; }
+.meeting-heading .meeting-name { flex:1; min-width:0; overflow-wrap:anywhere; }
+.meeting-actions { display:flex; flex-shrink:0; gap:6px; }
+.meeting-actions button { padding:4px 12px; white-space:nowrap; }
+.card-body .meeting-meta { color:var(--muted); font-size:.875rem; }
 .status-line { border-left:3px solid #8bb0ff; padding-left:10px; font-size:.875rem; }
 .checklist { display:grid; gap:6px; }
 .notice { padding:9px 0; color:#61728c; font-size:.8125rem; margin-bottom:14px; max-width:540px; }

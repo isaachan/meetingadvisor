@@ -94,7 +94,7 @@ export function transition(current, action, payload = {}) {
     case 'choose':
       if (!s.feishu[s.actor]) send(s, 'auth');
       else if (s.actor === 'owner') send(s, active(s) ? 'status' : 'prepare');
-      else send(s, active(s) ? 'subscribe' : 'not-started');
+      else send(s, !active(s) ? 'not-started' : ['requested', 'approved'].includes(s.subscription) ? 'subscription' : 'subscribe');
       break;
     case 'authorize': openWeb(s, 'oauth'); break;
     case 'jira': openWeb(s, 'jira'); break;
@@ -206,6 +206,12 @@ export function transition(current, action, payload = {}) {
       else if (payload.text?.trim() === '开始') send(s, 'home');
       else note(s, '本原型支持发送「状态」或「开始」，也可以直接使用底部菜单。');
       break;
+  }
+  if (s.session?.id !== current.session?.id || s.session?.phase !== current.session?.phase
+    || s.subscription !== current.subscription || s.requestNumber !== current.requestNumber) {
+    for (const actor of ['owner', 'subscriber']) for (const m of s.chats[actor]) {
+      if (m.card === 'meetings' && !m.expired) m.snapshot = snapshot(s, actor);
+    }
   }
   return s;
 }

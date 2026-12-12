@@ -5,6 +5,57 @@ import { cardContent, escape, renderMessage, renderWeb } from './app.mjs';
 
 const step = (s, ...actions) => actions.reduce((value, action) => transition(value, action), s);
 const last = s => s.chats[s.actor].at(-1);
+const meeting = s => s.chats[s.actor].findLast(m => m.card === 'meetings');
+const meetingAction = s => cardContent(meeting(s)).actions[0];
+const clickMeeting = s => transition(s, meetingAction(s).name, { messageId: meeting(s).id });
+
+test('A3 owner action changes from online to offline and retains stop confirmation', () => {
+  let s = step(initialState(), 'authorize', 'save-web', 'back-chat', 'meetings');
+  assert.equal(meetingAction(s).label, '上线');
+  const cardId = meeting(s).id;
+  s = clickMeeting(s);
+  assert.equal(last(s).card, 'prepare');
+  s = step(s, 'jira', 'save-web', 'back-chat', 'start');
+  assert.equal(meeting(s).id, cardId);
+  assert.equal(meetingAction(s).label, '下线');
+  s = clickMeeting(s);
+  assert.equal(s.modal, 'stop');
+  assert.equal(s.session.phase, 'running');
+  s = step(s, 'cancel-stop');
+  assert.equal(meetingAction(s).label, '下线');
+  s = step(clickMeeting(s), 'confirm-stop');
+  assert.equal(s.session.phase, 'ended');
+  assert.equal(meetingAction(s).label, '上线');
+});
+
+test('A3 subscription action follows approval, unsubscribe, revoke and meeting end', () => {
+  let s = step(initialState('subscriber'), 'authorize', 'save-web', 'back-chat', 'meetings');
+  assert.equal(meetingAction(s).label, '订阅');
+  s = step(clickMeeting(s), 'subscribe');
+  assert.equal(meetingAction(s).label, '申请中');
+  assert.equal(last(clickMeeting(s)).card, 'subscription');
+  s = step(transition(s, 'actor', { actor: 'owner' }), 'approve');
+  s = transition(s, 'actor', { actor: 'subscriber' });
+  assert.equal(meetingAction(s).label, '退订');
+  const approved = s;
+  s = clickMeeting(s);
+  assert.equal(s.subscription, 'cancelled');
+  assert.equal(meetingAction(s).label, '订阅');
+  assert.equal(step(s, 'advice').chats.subscriber.filter(m => m.card === 'advice').length, 0);
+  for (const actions of [['revoke'], ['stop', 'confirm-stop']]) {
+    let changed = step(transition(approved, 'actor', { actor: 'owner' }), ...actions);
+    changed = transition(changed, 'actor', { actor: 'subscriber' });
+    assert.equal(meetingAction(changed).label, '订阅');
+  }
+});
+
+test('expired A3 controls remain disabled after session state changes', () => {
+  let s = step(initialState('resume'), 'meetings', 'expire-cards', 'stop', 'confirm-stop');
+  const old = meeting(s);
+  assert.match(renderMessage(old), /disabled/);
+  s = transition(s, 'stop', { messageId: old.id });
+  assert.equal(s.modal, null);
+});
 
 test('first use authorizes, saves Jira and creates a session before client connection', () => {
   let s = step(initialState(), 'begin-start', 'authorize', 'save-web');

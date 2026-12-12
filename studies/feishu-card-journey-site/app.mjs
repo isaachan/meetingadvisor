@@ -48,8 +48,14 @@ export function cardContent(m) {
     case 'auth': return { code: 'A2', title: '先连接你的飞书', body: '<p>用于识别你的身份，并查找你参与的会议。</p><p class="muted">具体访问范围会在飞书授权页列出。</p>',
       actions: [action('授权飞书', 'authorize', true), action('刷新授权状态', 'refresh-auth'), action('查看使用入口', 'home')] };
     case 'authorized': return { code: 'G2', title: '飞书已连接，可以继续', body: '<p>继续刚才的操作，无需重新输入会议信息。</p>', actions: [action('继续选择会议', 'meetings', true), action('重新选择操作', 'home')] };
-    case 'meetings': return { code: 'A3', title: '你想用在哪场会议？', body: `<p class="meeting-name">项目例会</p><p>今天 14:00–15:00 · 会议号 123 456 789</p><p class="muted">${p.actor === 'owner' ? '你是本场负责人。' : '负责人：李明。你可以申请订阅。'}</p>`,
-      actions: [action(p.actor === 'owner' ? '为这场会议开启' : '申请订阅这场会议', 'choose', true)] };
+    case 'meetings': {
+      const online = p.session?.phase === 'running';
+      const subscribed = online && p.subscription === 'approved';
+      return { code: 'A3', title: '你想用在哪场会议？', meetingName: '项目例会',
+        body: `<p class="meeting-meta">今天 14:00–15:00 · ${p.actor === 'owner' ? '你是负责人' : '负责人：李明'} · ${online ? '已上线' : '未上线'}</p>`,
+        actions: [p.actor === 'owner' ? action(online ? '下线' : '上线', online ? 'stop' : 'choose', !online)
+          : action(subscribed ? '退订' : online && p.subscription === 'requested' ? '申请中' : '订阅', subscribed ? 'unsubscribe' : 'choose', !subscribed)] };
+    }
     case 'prepare': return { code: p.jira ? 'B2' : 'B1', title: p.jira ? '可以开启会参谋了' : '连接 Jira 后，就能开启',
       body: `<div class="checklist"><p>✓ 飞书已连接</p><p>${p.jira ? '✓ Jira 已连接' : '○ Jira 待连接'}</p></div><p>开启后，再在电脑上使用客户端连接本场会议。</p><p class="muted">这里不检查客户端是否安装或就绪；NSDP 可选。</p>`,
       actions: [p.jira ? action('开启会参谋', 'start', true) : action('连接 Jira', 'jira', true), action('客户端下载与使用指引', 'guide'), action('刷新账号配置', 'refresh-prepare')] };
@@ -73,10 +79,13 @@ export function renderMessage(m) {
   if (m.card === 'notice') return `<p class="notice">${escape(m.text)}</p>`;
   if (m.card === 'advice') return `<article class="advice"><span class="kind feishu">飞书卡片 · 会中建议</span><p>${escape(m.text)}</p></article>`;
   const c = cardContent(m);
+  const buttons = c.actions.map(a => `<button data-action="${a.name}" data-message-id="${m.id}" class="${a.primary ? 'primary' : ''}" ${m.expired ? 'disabled' : ''}>${escape(a.label)}</button>`).join('');
+  const content = c.meetingName
+    ? `<section class="meeting-row"><div class="meeting-heading"><p class="meeting-name">${escape(c.meetingName)}</p><div class="meeting-actions">${buttons}</div></div>${c.body}</section>`
+    : `${c.body}${buttons ? `<div class="card-actions">${buttons}</div>` : ''}`;
   return `<article class="message-card ${m.expired ? 'expired' : ''}" data-message="${m.id}">
     <header><span class="kind feishu">飞书卡片</span><span class="card-code">${escape(c.code || '')}</span></header>
-    <div class="card-body"><h2>${escape(c.title)}</h2>${c.body}
-    <div class="card-actions">${c.actions.map(a => `<button data-action="${a.name}" data-message-id="${m.id}" class="${a.primary ? 'primary' : ''}" ${m.expired ? 'disabled' : ''}>${escape(a.label)}</button>`).join('')}</div>
+    <div class="card-body"><h2>${escape(c.title)}</h2>${content}
     ${c.footer ? `<p class="muted">${escape(c.footer)}</p>` : ''}
     ${m.expired ? '<p class="expiry-note">旧卡操作已过期，请使用底部菜单「当前状态」。</p>' : ''}</div></article>`;
 }
