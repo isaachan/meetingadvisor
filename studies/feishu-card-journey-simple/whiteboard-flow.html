@@ -1,31 +1,34 @@
 <div id="simple-bot-flow">
   <style>
-    #simple-bot-flow { --paper:light-dark(#fff,#202124); --ink:light-dark(#26313e,#e6e8ed); --line:light-dark(#b6bdc6,#666e79); --soft:light-dark(#f5f7fa,#2b2e34); --brand:light-dark(#245fce,#a6c4ff); color:var(--ink); font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; }
+    #simple-bot-flow { --paper:light-dark(#fff,#202124); --ink:light-dark(#242b38,#e6e8ed); --secondary:light-dark(#646d7c,#adb5c2); --line:light-dark(#e0e4eb,#434952); --soft:light-dark(#f0f5ff,#28354a); --brand:light-dark(#3370ff,#a6c4ff); color:var(--ink); font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; }
     #simple-bot-flow * { box-sizing:border-box; }
     #simple-bot-flow h2,#simple-bot-flow h3,#simple-bot-flow p { margin:0; font-size:inherit; font-weight:400; }
     #simple-bot-flow h3 { font-weight:500; }
     #simple-bot-flow .route { display:flex; flex-wrap:wrap; gap:8px 24px; margin-bottom:20px; padding-right:92px; }
-    #simple-bot-flow .board { position:relative; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:62px 32px; }
+    #simple-bot-flow .board { position:relative; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:52px 28px; }
     #simple-bot-flow .plate { position:relative; min-width:0; z-index:1; }
-    #simple-bot-flow .caption { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px; }
-    #simple-bot-flow .caption small { font-size:12px; }
-    #simple-bot-flow .sketch { background:var(--paper); border:1px solid var(--line); border-radius:4px 6px 3px 5px; overflow:hidden; }
-    #simple-bot-flow .sketch header { background:var(--soft); padding:9px 12px; border-bottom:1px solid var(--line); font-weight:500; }
-    #simple-bot-flow .contents { display:grid; gap:12px; padding:14px; }
+    #simple-bot-flow .caption { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px; }
+    #simple-bot-flow .caption small { font-size:12px; color:var(--secondary); white-space:nowrap; }
+    #simple-bot-flow .sketch { background:var(--paper); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+    #simple-bot-flow .sketch header { background:var(--soft); padding:12px 16px; font-weight:500; }
+    #simple-bot-flow .contents { display:grid; gap:16px; padding:18px 16px; }
     #simple-bot-flow .intro { display:grid; gap:6px; }
     #simple-bot-flow a { color:var(--brand); }
-    #simple-bot-flow button { font:inherit; color:var(--ink); background:var(--paper); border:1px solid var(--line); border-radius:4px; padding:6px 10px; cursor:pointer; }
-    #simple-bot-flow button.main { background:var(--soft); font-weight:500; }
+    #simple-bot-flow button { font:inherit; color:var(--ink); background:var(--paper); border:1px solid var(--line); border-radius:6px; padding:7px 12px; cursor:pointer; }
+    #simple-bot-flow button.main { background:light-dark(#3370ff,#88afff); color:light-dark(#fff,#12233e); border-color:transparent; font-weight:500; }
     #simple-bot-flow button:disabled { cursor:default; opacity:.55; }
     #simple-bot-flow button:focus-visible { outline:2px solid var(--brand); outline-offset:3px; }
-    #simple-bot-flow .stack { display:grid; gap:8px; }
-    #simple-bot-flow .auth-row { display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px; align-items:center; }
-    #simple-bot-flow .auth-flag { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; font-size:12px; }
-    #simple-bot-flow .auth-flag::before { content:""; width:10px; height:10px; flex-shrink:0; border-radius:50%; background:light-dark(#c63d3d,#ff9292); }
-    #simple-bot-flow .auth-flag[data-opened="true"]::before { background:light-dark(#218044,#83da9a); }
+    #simple-bot-flow .stack { display:grid; gap:10px; }
+    #simple-bot-flow .auth-row { display:grid; grid-template-columns:14px minmax(0,1fr); gap:10px; align-items:center; }
+    #simple-bot-flow .auth-flag { display:inline-flex; align-items:center; justify-content:center; width:14px; height:14px; flex-shrink:0; }
+    #simple-bot-flow .auth-flag::before { content:""; width:8px; height:8px; border-radius:50%; background:light-dark(#e26363,#f28d8d); }
+    #simple-bot-flow .auth-flag[data-opened="true"]::before { background:light-dark(#26a269,#6acb9a); }
+    #simple-bot-flow .auth-legend { display:flex; flex-wrap:wrap; gap:6px 14px; color:var(--secondary); font-size:12px; }
+    #simple-bot-flow .auth-legend > span { display:inline-flex; align-items:center; gap:4px; }
+    #simple-bot-flow .b .auth-note,#simple-bot-flow .b .auth-legend,#simple-bot-flow .b [data-command="continue"],#simple-bot-flow .b [data-validation] { margin-left:24px; }
     #simple-bot-flow .states { display:flex; flex-wrap:wrap; gap:6px 12px; border-top:1px solid var(--line); padding-top:10px; font-size:12px; }
-    #simple-bot-flow .sub { font-size:12px; }
-    #simple-bot-flow .cue { margin-top:7px; font-size:12px; }
+    #simple-bot-flow .sub { font-size:12px; color:var(--secondary); }
+    #simple-bot-flow .cue { margin-top:10px; font-size:12px; color:var(--secondary); }
     #simple-bot-flow .field { border-bottom:1px solid var(--line); padding:8px 0; }
     #simple-bot-flow .d { grid-column:1; }
     #simple-bot-flow .e { grid-column:2 / 4; }
@@ -57,11 +60,12 @@
       <div class="caption"><h2>B · 授权中心</h2><small>飞书卡片</small></div>
       <div class="sketch"><header>开通会参谋</header><div class="contents">
         <div class="stack" aria-live="polite">
-          <div class="auth-row"><span class="auth-flag" data-auth-flag="oauth" data-opened="false">未开通</span><button data-command="oauth" data-provider="oauth">开通飞书</button></div>
-          <div class="auth-row"><span class="auth-flag" data-auth-flag="jira" data-opened="false">未开通</span><button data-command="jira" data-provider="jira">开通 Jira</button></div>
-          <div class="auth-row"><span class="auth-flag" data-auth-flag="nsdp" data-opened="false">未开通</span><button data-command="nsdp" data-provider="nsdp">开通 NSDP（可选）</button></div>
+          <div class="auth-row"><span class="auth-flag" data-auth-flag="oauth" data-opened="false" role="img" aria-label="飞书：未开通"></span><button data-command="oauth" data-provider="oauth">开通飞书</button></div>
+          <div class="auth-row"><span class="auth-flag" data-auth-flag="jira" data-opened="false" role="img" aria-label="Jira：未开通"></span><button data-command="jira" data-provider="jira">开通 Jira</button></div>
+          <div class="auth-row"><span class="auth-flag" data-auth-flag="nsdp" data-opened="false" role="img" aria-label="NSDP：未开通"></span><button data-command="nsdp" data-provider="nsdp">开通 NSDP</button></div>
         </div>
-        <p class="sub">飞书和 Jira 必需，NSDP 可选。</p>
+        <div class="auth-legend"><span><span class="auth-flag" data-opened="true" aria-hidden="true"></span>已开通</span><span><span class="auth-flag" data-opened="false" aria-hidden="true"></span>未开通</span></div>
+        <p class="sub auth-note">飞书、Jira 必需，NSDP 可选。</p>
         <button class="main" data-command="continue">继续</button>
         <p class="sub" data-validation role="status">点击「继续」检查最新授权状态。</p>
       </div></div>
@@ -133,9 +137,8 @@
       const names = { oauth: '飞书', jira: 'Jira', nsdp: 'NSDP' };
       for (const provider of Object.keys(names)) {
         const flag = q(`[data-auth-flag="${provider}"]`);
-        flag.textContent = state.auth[provider] ? '已开通' : '未开通';
         flag.dataset.opened = String(Boolean(state.auth[provider]));
-        flag.setAttribute('aria-label', `${names[provider]}：${flag.textContent}`);
+        flag.setAttribute('aria-label', `${names[provider]}：${state.auth[provider] ? '已开通' : '未开通'}`);
       }
       q('[data-status="A"]').textContent = Object.keys(names).map(p => `${state.auth[p] ? '✓' : '○'} ${p === 'oauth' ? 'OAuth' : names[p]}${p === 'nsdp' ? '（可选）' : ''}`).join('　');
       const missing = ['oauth','jira'].filter(p => !state.auth[p]);
