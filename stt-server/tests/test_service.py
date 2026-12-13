@@ -99,8 +99,11 @@ class ServiceRoundTripTests(unittest.TestCase):
     def tearDownClass(cls):
         async def shutdown():
             current = asyncio.current_task()
-            for task in [t for t in asyncio.all_tasks() if t is not current]:
+            tasks = [t for t in asyncio.all_tasks() if t is not current]
+            for task in tasks:
                 task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
 
         future = asyncio.run_coroutine_threadsafe(shutdown(), cls.loop)
         try:
@@ -337,8 +340,11 @@ class FireRedRoundTripTests(unittest.TestCase):
     def tearDownClass(cls):
         async def shutdown():
             current = asyncio.current_task()
-            for task in [t for t in asyncio.all_tasks() if t is not current]:
+            tasks = [t for t in asyncio.all_tasks() if t is not current]
+            for task in tasks:
                 task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
 
         future = asyncio.run_coroutine_threadsafe(shutdown(), cls.loop)
         try:
