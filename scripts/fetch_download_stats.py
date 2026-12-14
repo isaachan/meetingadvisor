@@ -30,7 +30,7 @@ DOWNLOAD_URL_PREFIX = (
 VERSION_RE = re.compile(r'\d+\.\d+\.\d+\Z')
 INSTALLERS = (
     ('macos-arm64', 'MeetingAdvisor-macos-arm64-', '.zip'),
-    ('macos12-arm64', 'MeetingAdvisor-macos12-arm64-', '.zip'),
+    ('macos12-arm64', 'MeetingAdvisorMonterey-macos-arm64-', '.zip'),
     ('windows-x64', 'MeetingAdvisor-windows-x64-', '.exe'),
 )
 
@@ -101,7 +101,8 @@ def fetch_releases(api_url, token, *, timeout=DEFAULT_TIMEOUT_S, opener=None):
 
 
 def _is_installer(name):
-    return isinstance(name, str) and name.startswith('MeetingAdvisor-') \
+    return isinstance(name, str) \
+        and name.startswith(('MeetingAdvisor-', 'MeetingAdvisorMonterey-')) \
         and name.endswith(('.zip', '.exe'))
 
 

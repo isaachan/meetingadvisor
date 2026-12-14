@@ -31,11 +31,11 @@ RELEASES = [
                 ),
             },
             {
-                'name': 'MeetingAdvisor-macos12-arm64-v0.1.0.zip',
+                'name': 'MeetingAdvisorMonterey-macos-arm64-v0.1.0.zip',
                 'download_count': 5,
                 'browser_download_url': (
                     'https://github.com/isaachan/meetingadvisor-client/releases/'
-                    'download/gui-v0.1.0/MeetingAdvisor-macos12-arm64-v0.1.0.zip'
+                    'download/gui-v0.1.0/MeetingAdvisorMonterey-macos-arm64-v0.1.0.zip'
                 ),
             },
             {
@@ -86,11 +86,11 @@ STABLE_V2 = {
             ),
         },
         {
-            'name': 'MeetingAdvisor-macos12-arm64-v0.2.0.zip',
+            'name': 'MeetingAdvisorMonterey-macos-arm64-v0.2.0.zip',
             'download_count': 30,
             'browser_download_url': (
                 'https://github.com/isaachan/meetingadvisor-client/releases/'
-                'download/gui-v0.2.0/MeetingAdvisor-macos12-arm64-v0.2.0.zip'
+                'download/gui-v0.2.0/MeetingAdvisorMonterey-macos-arm64-v0.2.0.zip'
             ),
         },
         {
@@ -164,7 +164,7 @@ class DownloadStatsTests(unittest.TestCase):
         )
         self.assertEqual(
             release['assets']['macos12-arm64']['name'],
-            'MeetingAdvisor-macos12-arm64-v0.1.0.zip',
+            'MeetingAdvisorMonterey-macos-arm64-v0.1.0.zip',
         )
         self.assertEqual(
             release['assets']['windows-x64']['name'],
@@ -199,7 +199,7 @@ class DownloadStatsTests(unittest.TestCase):
     def test_macos12_asset_is_not_selected_as_macos(self):
         macos12 = next(
             asset for asset in RELEASES[0]['assets']
-            if asset['name'].startswith('MeetingAdvisor-macos12-arm64-')
+            if asset['name'].startswith('MeetingAdvisorMonterey-macos-arm64-')
         )
         release = {
             **RELEASES[0],

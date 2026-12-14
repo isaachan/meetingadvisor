@@ -38,7 +38,7 @@ GET https://api.github.com/repos/isaachan/meetingadvisor-client/releases?per_pag
 - 在稳定 release 中按 GitHub 的 `created_at`（缺失时用 `published_at`）取最新；
 - `tag_name` 必须是 `gui-vX.Y.Z`；
 - macOS 13+ 资产匹配 `MeetingAdvisor-macos-arm64-*.zip`；
-- macOS 12 兼容资产匹配 `MeetingAdvisor-macos12-arm64-*.zip`；
+- macOS 12 兼容资产匹配 `MeetingAdvisorMonterey-macos-arm64-*.zip`；
 - Windows 资产匹配 `MeetingAdvisor-windows-x64-*.exe`；
 - 下载 URL 必须以 `https://github.com/isaachan/meetingadvisor-client/releases/download/` 开头；
 - 某个平台资产缺失时该平台回退到 release 页面，不猜测文件名拼 URL。
@@ -61,8 +61,8 @@ GET https://api.github.com/repos/isaachan/meetingadvisor-client/releases?per_pag
         "url": "https://github.com/isaachan/meetingadvisor-client/releases/download/gui-v0.1.0/MeetingAdvisor-macos-arm64-v0.1.0.zip"
       },
       "macos12-arm64": {
-        "name": "MeetingAdvisor-macos12-arm64-v0.1.0.zip",
-        "url": "https://github.com/isaachan/meetingadvisor-client/releases/download/gui-v0.1.0/MeetingAdvisor-macos12-arm64-v0.1.0.zip"
+        "name": "MeetingAdvisorMonterey-macos-arm64-v0.1.0.zip",
+        "url": "https://github.com/isaachan/meetingadvisor-client/releases/download/gui-v0.1.0/MeetingAdvisorMonterey-macos-arm64-v0.1.0.zip"
       },
       "windows-x64": {
         "name": "MeetingAdvisor-windows-x64-v0.1.0.exe",

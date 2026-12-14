@@ -1,6 +1,6 @@
 # 待办
 
-- [x] **T69 · 官网 macOS 双安装包下载区**（2026-12-14 完成）：客户端改为同版本发布 macOS 13+ 标准包与 macOS 12 Monterey 兼容包。官网下载区由 macOS / Windows 两卡改为三卡，`site.js` 与 `stats/downloads.json` 新增 `macos12-arm64` 资产映射，`fetch_download_stats.py` 汇总三安装包下载数并分别选取直链；缺失资产仍单卡回退 release 页面。同步 FAQ、下载引导、官网 README 与下载统计方案。验证：advisor 396、auth 71、bot 116、stt-server 52、llm-gateway 101（skip 5）、admin-site 58、prompt-studio 129、shared 7、harness 47、integrations 52（skip 2）、scripts 27 通过；ruff、`node --check official-site/site.js` 与 HTML 闭合检查通过。官网生产部署待执行。
+- [x] **T69 · 官网 macOS 双安装包下载区**（2026-12-14 完成）：客户端改为同版本发布 macOS 13+ 标准包与 macOS 12 Monterey 兼容包。官网下载区由 macOS / Windows 两卡改为三卡，`site.js` 与 `stats/downloads.json` 新增 `macos12-arm64` 资产映射，Monterey 资产前缀按实际发布使用 `MeetingAdvisorMonterey-macos-arm64-`；`fetch_download_stats.py` 汇总三安装包下载数并分别选取直链；缺失资产仍单卡回退 release 页面。同步 FAQ、下载引导、官网 README 与下载统计方案。验证：advisor 396、auth 71、bot 116、stt-server 52、llm-gateway 101（skip 5）、admin-site 58、prompt-studio 129、shared 7、harness 47、integrations 52（skip 2）、scripts 27 通过；ruff、`node --check official-site/site.js` 与 HTML 闭合检查通过。官网生产部署待执行。
 
 - [x] **T67 · Bot 上线会议号空格识别与文案修正**（2026-12-12 完成）：识别「上线 123 456 789」这类数字间带空格的会议号，模型输入、原文校验和会议引用解析统一折叠数字间空白；`outside_window` 错误改为「请在会议【开始时间前30分钟】内开启会参谋；即时会议请先进入飞书会议。」；D 首页两步说明后追加同一句。同步提示词与 bot README。验证：bot 114、advisor 394、auth 71、llm-gateway 101（skip 5）、admin-site 58、prompt-studio 129、shared 7、integrations 52（skip 2）、scripts 26 通过；bot ruff/pyright 通过。
 
