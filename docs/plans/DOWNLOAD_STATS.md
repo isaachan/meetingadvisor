@@ -5,7 +5,7 @@
 官网下载区同时提供：
 
 - GitHub Release 安装包的累计下载次数；
-- macOS arm64 与 Windows x64 最新稳定版的真实下载链接；
+- macOS 13+、macOS 12 (Monterey) 与 Windows x64 最新稳定版的真实下载链接；
 - 当前展示的版本号。
 
 只展示总数，不按平台拆分下载次数。
@@ -37,7 +37,8 @@ GET https://api.github.com/repos/isaachan/meetingadvisor-client/releases?per_pag
 
 - 在稳定 release 中按 GitHub 的 `created_at`（缺失时用 `published_at`）取最新；
 - `tag_name` 必须是 `gui-vX.Y.Z`；
-- macOS 资产匹配 `MeetingAdvisor-macos-arm64-*.zip`；
+- macOS 13+ 资产匹配 `MeetingAdvisor-macos-arm64-*.zip`；
+- macOS 12 兼容资产匹配 `MeetingAdvisor-macos12-arm64-*.zip`；
 - Windows 资产匹配 `MeetingAdvisor-windows-x64-*.exe`；
 - 下载 URL 必须以 `https://github.com/isaachan/meetingadvisor-client/releases/download/` 开头；
 - 某个平台资产缺失时该平台回退到 release 页面，不猜测文件名拼 URL。
@@ -48,7 +49,7 @@ GET https://api.github.com/repos/isaachan/meetingadvisor-client/releases?per_pag
 {
   "schema": 1,
   "generated_at": "2026-12-05T11:40:00Z",
-  "downloads": 3,
+  "downloads": 8,
   "release": {
     "version": "0.1.0",
     "tag": "gui-v0.1.0",
@@ -58,6 +59,10 @@ GET https://api.github.com/repos/isaachan/meetingadvisor-client/releases?per_pag
       "macos-arm64": {
         "name": "MeetingAdvisor-macos-arm64-v0.1.0.zip",
         "url": "https://github.com/isaachan/meetingadvisor-client/releases/download/gui-v0.1.0/MeetingAdvisor-macos-arm64-v0.1.0.zip"
+      },
+      "macos12-arm64": {
+        "name": "MeetingAdvisor-macos12-arm64-v0.1.0.zip",
+        "url": "https://github.com/isaachan/meetingadvisor-client/releases/download/gui-v0.1.0/MeetingAdvisor-macos12-arm64-v0.1.0.zip"
       },
       "windows-x64": {
         "name": "MeetingAdvisor-windows-x64-v0.1.0.exe",
@@ -76,9 +81,9 @@ GET https://api.github.com/repos/isaachan/meetingadvisor-client/releases?per_pag
   `https://github.com/isaachan/meetingadvisor-client/releases/latest`
 - 页面加载时读取同源 `./stats/downloads.json`（`cache: no-store`）：
   - 更新累计下载数；
-  - 把 macOS / Windows 按钮换成对应资产的直链；
+  - 把 macOS 13+ / macOS 12 / Windows 按钮换成对应资产的直链；
   - 在按钮下显示 `最新版 vX.Y.Z`。
-- 某个平台缺失或 manifest 拉取失败时，按钮保留 release 页面兜底，不展示错误版本。
+- 某个平台或 macOS 兼容包缺失、或 manifest 拉取失败时，仅对应按钮保留 release 页面兜底，不展示错误版本。
 - 二进制直接走 GitHub Release；官网不代理 40–70 MB 安装包。
 
 ## 刷新频率
@@ -145,9 +150,9 @@ curl -sS http://meetingadvisor.nioint.com/stats/downloads.json
 检查：
 
 1. 下载数与 GitHub API 稳定 release 安装包之和一致，`latest.json`、源码包、prerelease 未计入。
-2. macOS / Windows 按钮指向 `releases/download/gui-vX.Y.Z/...` 对应资产，状态显示最新版本。
+2. macOS 13+ / macOS 12 / Windows 按钮指向 `releases/download/gui-vX.Y.Z/...` 对应资产，状态显示最新版本。
 3. 发布一个 prerelease 或 draft：官网版本不变化。
-4. 发布新的稳定版：5 分钟内 `downloads.json` 的 `release.version` 与两个平台 URL 更新；页面刷新后按钮跟随。
+4. 发布新的稳定版：5 分钟内 `downloads.json` 的 `release.version` 与三个平台 URL 更新；页面刷新后按钮跟随。
 5. 删除 token 或设置错误 token：服务失败，旧文件不变，页面继续用上一份数据或 release 页面兜底。
 
 ## 回滚

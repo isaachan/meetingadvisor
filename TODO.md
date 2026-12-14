@@ -1,5 +1,7 @@
 # 待办
 
+- [x] **T69 · 官网 macOS 双安装包下载区**（2026-12-14 完成）：客户端改为同版本发布 macOS 13+ 标准包与 macOS 12 Monterey 兼容包。官网下载区由 macOS / Windows 两卡改为三卡，`site.js` 与 `stats/downloads.json` 新增 `macos12-arm64` 资产映射，`fetch_download_stats.py` 汇总三安装包下载数并分别选取直链；缺失资产仍单卡回退 release 页面。同步 FAQ、下载引导、官网 README 与下载统计方案。验证：advisor 396、auth 71、bot 116、stt-server 52、llm-gateway 101（skip 5）、admin-site 58、prompt-studio 129、shared 7、harness 47、integrations 52（skip 2）、scripts 27 通过；ruff、`node --check official-site/site.js` 与 HTML 闭合检查通过。官网生产部署待执行。
+
 - [x] **T67 · Bot 上线会议号空格识别与文案修正**（2026-12-12 完成）：识别「上线 123 456 789」这类数字间带空格的会议号，模型输入、原文校验和会议引用解析统一折叠数字间空白；`outside_window` 错误改为「请在会议【开始时间前30分钟】内开启会参谋；即时会议请先进入飞书会议。」；D 首页两步说明后追加同一句。同步提示词与 bot README。验证：bot 114、advisor 394、auth 71、llm-gateway 101（skip 5）、admin-site 58、prompt-studio 129、shared 7、integrations 52（skip 2）、scripts 26 通过；bot ruff/pyright 通过。
 
 - [x] **T68 · 会议列表按会参谋是否上线控制订阅入口**（2026-12-12 完成）：非组织者会议只有在存在正常模式 running/paused 会参谋会话时才显示「订阅」，未上线显示「会参谋：未上线」，正在停止显示「会参谋：正在停止」并隐藏按钮，避免点击后收到含糊的 `not_found`。`GET /meetings` 新增 additive 字段 `advisor_phase`（仅正常模式会话，优先按实例键、跨账号事件 id 不同时回退会议号+开始时间匹配），旧 advisor 缺字段时 Bot 保留原订阅入口。方案见 [MEETING_LIST_ACTIVE_SESSION.md](docs/plans/MEETING_LIST_ACTIVE_SESSION.md)，契约升至 v2.23。验证：advisor 396、bot 116、auth 71、llm-gateway 101（skip 5）、admin-site 58、prompt-studio 129、shared 7、stt-server 52、integrations 52（skip 2）、scripts 26 通过；advisor/bot ruff/pyright 通过。

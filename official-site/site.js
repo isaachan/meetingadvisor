@@ -156,6 +156,7 @@ const RELEASE_PAGE = 'https://github.com/isaachan/meetingadvisor-client/releases
 const RELEASE_ASSET_PREFIX = 'https://github.com/isaachan/meetingadvisor-client/releases/download/';
 const releaseTargets = [
   ['macos-arm64', 'download-macos', 'macos-release'],
+  ['macos12-arm64', 'download-macos12', 'macos12-release'],
   ['windows-x64', 'download-windows', 'windows-release'],
 ];
 

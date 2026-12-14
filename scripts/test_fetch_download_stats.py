@@ -31,6 +31,14 @@ RELEASES = [
                 ),
             },
             {
+                'name': 'MeetingAdvisor-macos12-arm64-v0.1.0.zip',
+                'download_count': 5,
+                'browser_download_url': (
+                    'https://github.com/isaachan/meetingadvisor-client/releases/'
+                    'download/gui-v0.1.0/MeetingAdvisor-macos12-arm64-v0.1.0.zip'
+                ),
+            },
+            {
                 'name': 'MeetingAdvisor-windows-x64-v0.1.0.exe',
                 'download_count': 1,
                 'browser_download_url': (
@@ -75,6 +83,14 @@ STABLE_V2 = {
             'browser_download_url': (
                 'https://github.com/isaachan/meetingadvisor-client/releases/'
                 'download/gui-v0.2.0/MeetingAdvisor-macos-arm64-v0.2.0.zip'
+            ),
+        },
+        {
+            'name': 'MeetingAdvisor-macos12-arm64-v0.2.0.zip',
+            'download_count': 30,
+            'browser_download_url': (
+                'https://github.com/isaachan/meetingadvisor-client/releases/'
+                'download/gui-v0.2.0/MeetingAdvisor-macos12-arm64-v0.2.0.zip'
             ),
         },
         {
@@ -135,7 +151,7 @@ class DownloadStatsTests(unittest.TestCase):
     def test_summarize_counts_only_stable_installers(self):
         payload = puller.summarize(RELEASES)
         self.assertEqual(payload['schema'], 1)
-        self.assertEqual(payload['downloads'], 3)
+        self.assertEqual(payload['downloads'], 8)
         self.assertTrue(payload['generated_at'].endswith('Z'))
         release = payload['release']
         self.assertEqual(release['version'], '0.1.0')
@@ -147,6 +163,10 @@ class DownloadStatsTests(unittest.TestCase):
             RELEASES[0]['assets'][1]['browser_download_url'],
         )
         self.assertEqual(
+            release['assets']['macos12-arm64']['name'],
+            'MeetingAdvisor-macos12-arm64-v0.1.0.zip',
+        )
+        self.assertEqual(
             release['assets']['windows-x64']['name'],
             'MeetingAdvisor-windows-x64-v0.1.0.exe',
         )
@@ -154,19 +174,39 @@ class DownloadStatsTests(unittest.TestCase):
     def test_latest_stable_release_ignores_prerelease_and_draft(self):
         payload = puller.summarize([STABLE_V2, *RELEASES])
         self.assertEqual(payload['release']['version'], '0.2.0')
-        self.assertEqual(payload['downloads'], 33)
+        self.assertEqual(payload['downloads'], 68)
         self.assertEqual(
             payload['release']['assets']['macos-arm64']['url'],
             STABLE_V2['assets'][0]['browser_download_url'],
         )
+        self.assertEqual(
+            payload['release']['assets']['macos12-arm64']['url'],
+            STABLE_V2['assets'][1]['browser_download_url'],
+        )
 
     def test_release_omits_missing_platform(self):
+        windows = next(
+            asset for asset in RELEASES[0]['assets']
+            if asset['name'].startswith('MeetingAdvisor-windows-x64-')
+        )
         release = {
             **RELEASES[0],
-            'assets': [RELEASES[0]['assets'][1]],
+            'assets': [windows],
         }
         payload = puller.summarize([release])
-        self.assertEqual(set(payload['release']['assets']), {'macos-arm64'})
+        self.assertEqual(set(payload['release']['assets']), {'windows-x64'})
+
+    def test_macos12_asset_is_not_selected_as_macos(self):
+        macos12 = next(
+            asset for asset in RELEASES[0]['assets']
+            if asset['name'].startswith('MeetingAdvisor-macos12-arm64-')
+        )
+        release = {
+            **RELEASES[0],
+            'assets': [macos12],
+        }
+        payload = puller.summarize([release])
+        self.assertEqual(set(payload['release']['assets']), {'macos12-arm64'})
 
     def test_no_stable_release_omits_release(self):
         payload = puller.summarize(RELEASES[1:])
@@ -209,7 +249,7 @@ class DownloadStatsTests(unittest.TestCase):
             ])
         self.assertEqual(code, 0)
         payload = json.loads(self.output.read_text())
-        self.assertEqual(payload['downloads'], 3)
+        self.assertEqual(payload['downloads'], 8)
         self.assertEqual(payload['release']['version'], '0.1.0')
         self.assertEqual(stat.S_IMODE(self.output.stat().st_mode), 0o644)
 
