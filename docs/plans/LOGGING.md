@@ -62,6 +62,25 @@ GUI 客户端不在上述服务面内：它只在用户机器上写本地滚动�
 | stt-server | 连接任务 | 文本兜底（`source_id=<sid>:<source>`） |
 | bot | `poll_once` 每条 outbox / notification 行 | `session_id` |
 
+### 3.1 会议绑定／状态观测排障（T70）
+
+下载 session 日志包后，在 `advisor.log` 搜索 `meeting observation:`；OpenObserve 可按 `session_id` 与 `logger = 'advisor.meeting_observer'` 查询。日志为 INFO，包含 session、会议号、owner、`reason`、`suppressed` 以及 JSON 格式的 `diagnostic`，会随现有会话日志包导出。
+
+| 原因 | 含义与关键证据 |
+|---|---|
+| `no_candidates` | 查不到该会议号的候选；看 `lookup_source`。回退查询还带 `active_meeting_count`，区分用户没有活跃会议与存在活跃会议但会议号未匹配；`lookup_denied_code` 说明为何禁用 `list_by_no` |
+| `no_matching_candidate` | 有候选但全部被过滤；逐条看 `candidates` 的 `reason` / `presence_reason`，`candidate_reasons` 汇总全部已检查候选的原因计数（含摘要之外的候选） |
+| `meeting_number_mismatch` / `occurrence_time_mismatch`（候选内） | 会议号不符，或实际开始与日程开始相差超过一小时；包含实际会议号、`start_time`、日程 `occurrence_start` 和 `start_delta_s` |
+| `participants_unavailable` / `owner_not_found` / `owner_multiple_matches` / `owner_left` / `owner_status_unknown`（`presence_reason`） | 参会人列表缺失、owner 无匹配、多匹配、已离开或状态无法解释；包含参会人数、owner 匹配数、状态码与状态值类型，不记录其他参会人的身份或完整列表 |
+| `ambiguous_candidates` / `candidate_budget_exhausted` | 多个匹配，或候选详情查询预算耗尽；看 `candidate_count`、`match_count`、`examined_count` 和候选摘要 |
+| `binding_conflict` | 同号未结束 session 冲突；`binding` 含冲突数及冲突 session 的 ID、场次键、模式、owner、phase、VC ID；当前 session 的场次键和模式在顶层 |
+| `binding_already_bound` / `binding_session_inactive` / `binding_integrity_conflict` | 绑定时数据库状态已变化，或唯一约束拒绝；判定与诊断取自同一事务 |
+| `missing_scope` / `authorization_required` / `auth_unavailable` | 缺会议观测 scope、需要重新授权或 auth 服务不可用 |
+| `api_error` / `transport_error` / `invalid_response` 等 | 包含出错 `endpoint`、数值 `api_code`、`http_status` 或异常类型；不包含 token、授权 URL、响应正文或原始异常文本 |
+| `bound` / `observed` / `bound_meeting_number_mismatch` | 首次绑定成功、已绑定会议的后续观测、已绑定 ID 返回了不符的会议号；成功记录也包含 owner 状态、会议状态、观测是否被采纳及迁移后的 phase，可追踪恢复与 stale 观测 |
+
+相同 session 的相同诊断首次立即记录，此后每 300 秒重复；原因或证据变化（包括恢复）立即记录。`suppressed` 是上一条已记录结果之后被抑制的相同轮询次数。候选与冲突 session 摘要最多各 10 条，超过时带截断标识和完整计数；限频缓存最多保留 1024 个 session。限频不影响实际轮询，unknown 仍不触发状态迁移。
+
 ## 4. 安装手册（服务器不能访问 GitHub Release）
 
 ### 4.1 前置

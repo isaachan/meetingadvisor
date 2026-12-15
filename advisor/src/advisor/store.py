@@ -755,20 +755,37 @@ class SessionStore:
                 tx.claims.release_session(session_id, now_ns=ns)
         return {'session_id': session_id, 'phase': target, 'applied': True}
 
-    def bind_vc_meeting(self, session_id, meeting_id):
+    def bind_vc_meeting(self, session_id, meeting_id, *, diagnostic=None):
         """Bind with occurrence evidence and mode-scoped VC uniqueness."""
         with self.unit_of_work() as tx:
             session = tx.sessions.require(session_id)
             if session['phase'] not in ('running', 'paused'):
+                if diagnostic is not None:
+                    diagnostic.update(reason='binding_session_inactive', phase=session['phase'])
                 return False
             if session['vc_meeting_id'] is not None:
+                if diagnostic is not None:
+                    diagnostic.update(reason='binding_already_bound',
+                                      vc_meeting_id=session['vc_meeting_id'])
                 return session['vc_meeting_id'] == meeting_id
             peers = tx.sessions.unfinished_same_meeting(session['meeting_no'], session_id)
             if binding_conflicts(session, meeting_id, peers):
+                if diagnostic is not None:
+                    conflicts = [peer for peer in peers
+                                 if binding_conflicts(session, meeting_id, [peer])]
+                    fields = ('session_id', 'vc_meeting_id', 'meeting_instance_key',
+                              'is_supervisor_session', 'owner_open_id', 'phase')
+                    diagnostic.update(reason='binding_conflict', peer_count=len(peers),
+                                      conflict_count=len(conflicts),
+                                      peers=[{key: peer[key] for key in fields}
+                                             for peer in conflicts[:10]],
+                                      peers_truncated=len(conflicts) > 10)
                 return False
             try:
                 tx.sessions.bind_vc(session_id, meeting_id)
             except sqlite3.IntegrityError:
+                if diagnostic is not None:
+                    diagnostic['reason'] = 'binding_integrity_conflict'
                 return False
         return True
 
