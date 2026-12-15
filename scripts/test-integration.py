@@ -348,6 +348,7 @@ def _run_serial(files, report_dir, *, file_timeout, suite_timeout,
         log_path = report_dir / f'{index:02d}-{path.stem}.log'
         env = dict(os.environ)
         env['INTEGRATION_BED_TRACE'] = str(trace_path)
+        env['INTEGRATION_BED_ARTIFACT_DIR'] = str(report_dir / 'bed-artifacts')
         command = [
             sys.executable, str(Path(__file__).resolve()),
             '--_run-file', str(path),
