@@ -6,6 +6,7 @@ Everything binds to ephemeral ports; stop() is the one-shot teardown.
 import asyncio
 import json
 import os
+import random
 import shutil
 import signal
 import socket
@@ -57,6 +58,40 @@ def free_port() -> int:
         return sock.getsockname()[1]
 
 
+# Stay below the OS ephemeral range (macOS 49152+, Linux 32768+) so the kernel
+# does not hand one of these ports to an outbound connection before the child
+# binds it. Sequential free_port() also returned duplicates because each socket
+# was closed before the next bind.
+_PORT_LOW, _PORT_HIGH = 20000, 30000
+
+
+def free_ports(count) -> list[int]:
+    """Allocate ``count`` distinct, non-ephemeral ports held until all are found."""
+    sockets = []
+    ports = []
+    try:
+        attempts = 0
+        while len(ports) < count:
+            attempts += 1
+            if attempts > 2000:
+                raise RuntimeError('could not allocate enough test ports')
+            port = random.randrange(_PORT_LOW, _PORT_HIGH)
+            if port in ports:
+                continue
+            sock = socket.socket()
+            try:
+                sock.bind(('0.0.0.0', port))
+            except OSError:
+                sock.close()
+                continue
+            sockets.append(sock)
+            ports.append(port)
+        return ports
+    finally:
+        for sock in sockets:
+            sock.close()
+
+
 def http_get_json(url, timeout=2):
     opener = request.build_opener(request.ProxyHandler({}))
     with opener.open(request.Request(url, method='GET'), timeout=timeout) as response:
@@ -77,19 +112,46 @@ def wait_until(predicate, timeout=15.0, interval=0.1, *, desc=''):
     return ok
 
 
-def wait_healthz(url, timeout=40):
+class StartupError(AssertionError):
+    """A TestBed component exited or never became healthy during startup."""
+
+
+def _log_tail(log, limit=4000):
+    if log is None:
+        return ''
+    try:
+        with open(log.name, encoding='utf-8', errors='replace') as handle:
+            return handle.read()[-limit:]
+    except OSError:
+        return ''
+
+
+def wait_healthz(url, timeout=40, *, proc=None, name='service', log=None):
+    """Wait for healthz, but fail immediately with logs if the process exits."""
     start = time.monotonic()
     deadline = start + timeout
-    ok = False
+    last_error = None
     while time.monotonic() < deadline:
+        if proc is not None:
+            code = proc.poll()
+            if code is not None:
+                _trace('health_wait', url=url, elapsed=time.monotonic() - start,
+                       ok=False, timeout=timeout, name=name, exited=code)
+                raise StartupError(
+                    f'{name} exited during startup (code {code})\n{_log_tail(log)}')
         try:
             if http_get_json(url).get('status') == 'ok':
-                ok = True
-                break
-        except Exception:
+                _trace('health_wait', url=url, elapsed=time.monotonic() - start,
+                       ok=True, timeout=timeout, name=name)
+                return True
+        except Exception as exc:  # noqa: BLE001 - connection errors are expected while starting
+            last_error = exc
             time.sleep(0.1)
-    _trace('health_wait', url=url, elapsed=time.monotonic() - start, ok=ok, timeout=timeout)
-    return ok
+    _trace('health_wait', url=url, elapsed=time.monotonic() - start,
+           ok=False, timeout=timeout, name=name)
+    raise StartupError(
+        f'{name} healthz timeout after {timeout:g}s: {url} (last error {last_error!r})\n'
+        f'{_log_tail(log)}')
 
 
 class FakeSttServer:
@@ -172,8 +234,9 @@ class FakeSttServer:
             self.loop.call_soon_threadsafe(self.stop_signal.set)
         if self.thread is not None:
             self.thread.join(timeout=5)
-        _trace('stt_stop', elapsed=time.monotonic() - start,
-               alive=self.thread.is_alive() if self.thread is not None else None)
+        alive = self.thread.is_alive() if self.thread is not None else False
+        _trace('stt_stop', elapsed=time.monotonic() - start, alive=alive)
+        return alive
 
     @property
     def url(self):
@@ -314,6 +377,9 @@ class TestBed:
         self.nsdp_mode = nsdp
         self.auto_personal_tokens = auto_personal_tokens
         self.extra_advisor_args = list(extra_advisor_args)
+        self._stopped = False
+        self._attempt = 1
+        self.cleanup_errors = []
 
     def _advisor_args(self):
         args = ['--model', 'remote', '--remote-backend', 'fake',
@@ -324,29 +390,56 @@ class TestBed:
             args += ['--nsdp', self.nsdp_mode]
         return args + self.extra_advisor_args
 
-    def start(self):
-        last_error = None
-        for attempt in range(2):
-            _trace('bed_start_attempt', bed_id=self.bed_id, attempt=attempt + 1)
+    def _component(self, name):
+        for proc_name, proc, log in self.processes:
+            if proc_name == name:
+                return proc, log
+        raise KeyError(name)
+
+    def _preserve_logs(self):
+        dest = os.environ.get('INTEGRATION_BED_ARTIFACT_DIR')
+        if not dest:
+            _trace('logs_preserved', bed_id=self.bed_id, path=self.tmp)
+            return self.tmp
+        target = os.path.join(dest, f'{self.bed_id}-attempt{self._attempt}')
+        try:
+            os.makedirs(target, exist_ok=True)
+        except OSError:
+            return self.tmp
+        for name, proc, log in self.processes:
             try:
-                self._start_once()
-                return self
-            except Exception as exc:  # noqa: BLE001 - cold-start flake retry
-                _trace('bed_start_failed', bed_id=self.bed_id, attempt=attempt + 1,
-                       error=repr(exc))
-                last_error = exc
-                self.stop()
-                self.processes = []
-                self.stt = None
-                self.ports = {}
-                self.tmp = tempfile.mkdtemp(prefix='m1-bed-')
-        raise AssertionError(f'bed failed to start twice: {last_error}')
+                shutil.copy2(log.name, os.path.join(target, f'{name}.log'))
+            except OSError:
+                pass
+        try:
+            with open(os.path.join(target, 'summary.txt'), 'w', encoding='utf-8') as handle:
+                for name, proc, _log in self.processes:
+                    handle.write(f'{name} pid={proc.pid} returncode={proc.poll()}\n')
+        except OSError:
+            pass
+        _trace('logs_preserved', bed_id=self.bed_id, path=target)
+        return target
+
+    def start(self):
+        self._attempt = 1
+        _trace('bed_start_attempt', bed_id=self.bed_id, attempt=1)
+        try:
+            self._start_once()
+            return self
+        except BaseException as exc:
+            _trace('bed_start_failed', bed_id=self.bed_id, error=repr(exc))
+            self.stop(preserve=True, raise_cleanup=False)
+            raise
 
     def _start_once(self):
         start = time.monotonic()
         _trace('bed_start', bed_id=self.bed_id)
         env = dict(os.environ)
-        auth_port, gateway_port, api_port, ingest_port = (free_port() for _ in range(4))
+        # The fake STT binds port 0, so start it before free_port(). Otherwise
+        # the OS can hand one of the just-freed numbers to STT and advisor's
+        # ingest bind fails. The full port-0 ready protocol is task P2.
+        self.stt = FakeSttServer().start()
+        auth_port, gateway_port, api_port, ingest_port = free_ports(4)
         self.ports = {'auth': auth_port, 'gateway': gateway_port,
                       'api': api_port, 'ingest': ingest_port}
 
@@ -359,7 +452,6 @@ class TestBed:
                      '--port', str(gateway_port),
                      '--database', os.path.join(self.tmp, 'gateway.sqlite3')],
                     env, 'gateway')
-        self.stt = FakeSttServer().start()
         self._spawn([sys.executable, '-m', 'advisor', 'serve',
                      '--data-dir', os.path.join(self.tmp, 'advisor'),
                      '--api-port', str(api_port), '--ingest-port', str(ingest_port),
@@ -369,9 +461,13 @@ class TestBed:
                      '--auth-url', f'http://127.0.0.1:{auth_port}'] + self._advisor_args(),
                     env, 'advisor')
 
-        assert wait_healthz(f'http://127.0.0.1:{auth_port}/healthz'), 'auth healthz timeout'
-        assert wait_healthz(f'http://127.0.0.1:{gateway_port}/healthz'), 'gateway healthz timeout'
-        assert wait_healthz(f'http://127.0.0.1:{api_port}/healthz'), 'advisor healthz timeout'
+        for name, url in (
+            ('auth', f'http://127.0.0.1:{auth_port}/healthz'),
+            ('gateway', f'http://127.0.0.1:{gateway_port}/healthz'),
+            ('advisor', f'http://127.0.0.1:{api_port}/healthz'),
+        ):
+            proc, log = self._component(name)
+            wait_healthz(url, proc=proc, name=name, log=log)
         _trace('bed_health_ok', bed_id=self.bed_id, elapsed=time.monotonic() - start)
 
         from bot.advisor_client import AdvisorClient
@@ -390,29 +486,68 @@ class TestBed:
         self.processes.append((name, proc, log))
         _trace('spawn', bed_id=self.bed_id, component=name, pid=proc.pid)
 
-    def stop(self):
+    def stop(self, *, preserve=False, raise_cleanup=True):
+        if self._stopped:
+            return
+        self._stopped = True
         start = time.monotonic()
         _trace('bed_stop_start', bed_id=self.bed_id)
+        errors = []
         if self.service is not None:
-            self.service.stop_polling()
-            self.service.store.close()
+            threads = list(getattr(self.service, '_threads', []))
+            try:
+                self.service.stop_polling(timeout=5)
+            except Exception as exc:  # noqa: BLE001 - collect every cleanup fault
+                errors.append(f'service.stop_polling: {exc!r}')
+            alive = [thread for thread in threads if thread.is_alive()]
+            if alive:
+                errors.append(f'{len(alive)} bot thread(s) still alive')
+            try:
+                self.service.store.close()
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f'store.close: {exc!r}')
         if self.stt is not None:
-            self.stt.stop()
-        for _name, proc, log in self.processes:
-            if proc.poll() is None:
-                proc.send_signal(signal.SIGTERM)
-        deadline = time.monotonic() + 5
+            try:
+                if self.stt.stop():
+                    errors.append('fake STT thread still alive')
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f'stt.stop: {exc!r}')
         for _name, proc, _log in self.processes:
+            if proc.poll() is None:
+                try:
+                    proc.send_signal(signal.SIGTERM)
+                except OSError:
+                    pass
+        deadline = time.monotonic() + 5
+        for name, proc, _log in self.processes:
             remaining = max(0.1, deadline - time.monotonic())
             try:
                 proc.wait(timeout=remaining)
             except subprocess.TimeoutExpired:
-                proc.kill()
-        for _name, _proc, log in self.processes:
-            log.close()
-        shutil.rmtree(self.tmp, ignore_errors=True)
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                try:
+                    proc.wait(timeout=1.0)
+                except subprocess.TimeoutExpired:
+                    errors.append(f'{name} did not exit after kill')
+        for name, proc, log in self.processes:
+            if proc.poll() is None:
+                errors.append(f'{name} still running')
+            try:
+                log.close()
+            except OSError:
+                pass
+        if preserve:
+            self._preserve_logs()
+        else:
+            shutil.rmtree(self.tmp, ignore_errors=True)
+        self.cleanup_errors = errors
         _trace('bed_stop_done', bed_id=self.bed_id,
-               elapsed=time.monotonic() - start)
+               elapsed=time.monotonic() - start, errors=errors)
+        if errors and raise_cleanup:
+            raise RuntimeError('bed cleanup failed: ' + '; '.join(errors))
 
     def admin_sessions(self):
         return http_get_json(
@@ -440,9 +575,13 @@ class TestBed:
                     proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+                    try:
+                        proc.wait(timeout=1.0)
+                    except subprocess.TimeoutExpired:
+                        pass
                 log.close()
         self.processes = kept
-        api_port, ingest_port = free_port(), free_port()
+        api_port, ingest_port = free_ports(2)
 
         def spawn():
             self._spawn([sys.executable, '-m', 'advisor', 'serve',
@@ -456,11 +595,17 @@ class TestBed:
                         + self._advisor_args(), dict(os.environ), 'advisor')
         self.ports['api'], self.ports['ingest'] = api_port, ingest_port
         spawn()
-        assert wait_healthz(f'http://127.0.0.1:{api_port}/healthz'), 'advisor restart healthz'
+        proc, log = self._component('advisor')
+        try:
+            wait_healthz(f'http://127.0.0.1:{api_port}/healthz',
+                         proc=proc, name='advisor', log=log)
+        except BaseException:
+            self._preserve_logs()
+            raise
 
         from bot.advisor_client import AdvisorClient
         from bot.service import BotService
-        self.service.stop_polling()
+        self.service.stop_polling(timeout=5)
         from bot_model_fixture import ScenarioModel
         self.service = BotService(AdvisorClient(f'http://127.0.0.1:{api_port}'),
                                   self.bus, poll_interval=0.1, model=ScenarioModel())

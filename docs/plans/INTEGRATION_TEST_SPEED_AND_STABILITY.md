@@ -444,3 +444,32 @@ INTEGRATION_PYTHON="$(command -v python3)" bash scripts/test-smoke.sh
 | 合成 10s 阻塞用例 + `--timeout-case 0.5` | 0.51s 记录为 `timed_out` error，`addCleanup` 正常执行 |
 
 剩余缺口（后续任务）：P1.1 把剩余 deadline 传入各 helper，减少 watchdog 触发时的半初始化资源；P1.2 补 smoke；P3.1 并行。
+
+## 13. P0.3 TestBed 生命周期（2026-12-15）
+
+### 13.1 根因
+
+P0.1 基线里 advisor 冷启动偶发 40s 不健康，实测得到两个叠加原因：
+
+1. **`free_port()` 会返回重复端口**：连续 `bind(0)` 后立刻关闭，下一次可能拿回同一个号。advisor 的 API / ingest 端口可能相同。
+2. **端口被内核当作临时源端口借走**：四个端口关闭后、子进程 bind 前，advisor/auth/gateway 的出站连接可能用同一号做源端口（macOS 临时端口段 49152+），导致 advisor ingest `bind 0.0.0.0:<port>` 报 `EADDRINUSE` 退出。
+3. **健康检查不看进程退出**：`wait_healthz` 只轮询 HTTP，advisor 已退出仍会等满 40s；`start()` 的重试把这次失败掩盖，并删除临时目录里的唯一日志。
+
+### 13.2 修复
+
+- `free_ports(n)`：在 **20000–30000**（低于 macOS/Linux 临时端口段）随机选端口，同时持有全部 socket 到分配完成，保证互不相同；fake STT 先于端口分配启动，避免它抢走刚释放的号。
+- `wait_healthz(url, proc=..., name=..., log=...)`：每轮检查 `proc.poll()`，进程退出立即抛 `StartupError`，附该组件日志尾部；超时也不再返回 False。
+- **取消启动重试**（P0.3 目标）：200 次连续 `TestBed().start()/stop()` 冷启动 0 失败。
+- 失败证据：`INTEGRATION_BED_ARTIFACT_DIR` 下按 `bed-<pid>-<n>-attempt<k>` 保存各组件日志与 pid/returncode 摘要，再清理临时目录。
+- `stop()`：幂等；Bot poller 用 5s 上限并检查线程存活；fake STT 线程存活检查；子进程 SIGTERM → wait → SIGKILL → wait；关闭日志；清理异常汇总后在 `raise_cleanup=True` 时显式抛出。
+
+> 说明：`free_ports()` 仍是端口分配的过渡方案，外部进程抢占端口和 P3 并行下的跨进程冲突仍由 P2 的结构化 ready 协议解决。本任务的动手点是生命周期与失败可见性。
+
+### 13.3 验收实测
+
+| 场景 | 结果 |
+|---|---|
+| 200 次连续冷启动（无重试） | 0 失败，无 artifact |
+| 注入 ingest 端口占用 | 0.85s 抛 `StartupError`，含 `address already in use` 与 advisor 栈，artifact 保存，无孤儿 |
+| 同一 bed 连续 `stop()` 两次 | 第二次 no-op，`cleanup_errors=[]` |
+| full 连续两次 | 50 项全绿，192.52s / 192.86s，`health_wait` 约 10–11s，无 40s 重试 |
