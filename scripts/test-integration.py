@@ -1,18 +1,20 @@
-"""Integration test runner with per-stage timing and a machine-readable report.
+"""Integration test runner with timing, bounded execution and JSON reports.
 
 P0.1/P0.2 scope: serial, one subprocess per test file, per-case and class
-fixture timing, TestBed trace aggregation, JSON + human summaries. Timeouts,
-process-group cleanup, watchdogs and parallel workers are follow-up tasks.
+fixture timing, TestBed trace aggregation, file/suite/case timeouts,
+process-group cleanup and failure-log retention. Parallel workers are P3.1.
 """
 from __future__ import annotations
 
 import argparse
-import glob
+import functools
 import json
 import os
 import platform
+import signal
 import subprocess
 import sys
+import threading
 import time
 import unittest
 import uuid
@@ -31,6 +33,17 @@ SMOKE_FILES = (
 LIVE_FILES = ('test_log_platform_live.py',)
 HELPER_FILES = ('test_bed.py',)
 SUITES = ('smoke', 'full', 'live')
+
+# File/suite budgets per plan §4.6. Case budget bounds one test body; the
+# parent file timeout remains the backstop for blocking C calls.
+FILE_TIMEOUTS = {'smoke': 45.0, 'full': 120.0, 'live': 300.0}
+SUITE_TIMEOUTS = {'smoke': 120.0, 'full': 300.0, 'live': 900.0}
+CASE_TIMEOUT = 60.0
+CLEANUP_GRACE = 5.0
+
+
+class CaseTimeout(Exception):
+    """Raised by the per-case SIGALRM watchdog inside the child process."""
 
 
 def _git(*args):
@@ -111,9 +124,10 @@ def _instrument(classes, timings):
 
 
 class TimingResult(unittest.TextTestResult):
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, case_timeout=0.0, **kwargs):
         super().__init__(*args, **kwargs)
         self.records = {}
+        self.case_timeout = case_timeout
 
     def _record(self, test):
         return self.records.setdefault(test.id(), {})
@@ -121,8 +135,12 @@ class TimingResult(unittest.TextTestResult):
     def startTest(self, test):
         super().startTest(test)
         self._record(test)['started'] = time.monotonic()
+        if self.case_timeout and hasattr(signal, 'setitimer'):
+            signal.setitimer(signal.ITIMER_REAL, self.case_timeout)
 
     def stopTest(self, test):
+        if self.case_timeout and hasattr(signal, 'setitimer'):
+            signal.setitimer(signal.ITIMER_REAL, 0)
         record = self._record(test)
         record['case_seconds'] = time.monotonic() - record.get('started', time.monotonic())
         record.setdefault('outcome', 'passed')
@@ -134,6 +152,8 @@ class TimingResult(unittest.TextTestResult):
 
     def addError(self, test, err):
         self._record(test)['outcome'] = 'error'
+        if isinstance(err[1], CaseTimeout):
+            self._record(test)['timed_out'] = True
         super().addError(test, err)
 
     def addFailure(self, test, err):
@@ -154,14 +174,38 @@ class TimingResult(unittest.TextTestResult):
         super().addUnexpectedSuccess(test)
 
 
-def _run_file(path, json_out, verbosity):
+def _watch_parent(original_ppid):
+    """If the runner is killed (even SIGKILL), terminate our whole group.
+
+    The file child is the process-group leader, so this prevents TestBed
+    subprocesses from outliving the parent runner.
+    """
+    while True:
+        time.sleep(1.0)
+        if os.getppid() != original_ppid:
+            try:
+                os.killpg(os.getpgrp(), signal.SIGTERM)
+            except OSError:
+                pass
+            return
+
+
+def _run_file(path, json_out, verbosity, case_timeout=0.0):
     sys.path.insert(0, str(INTEGRATIONS))
+    if hasattr(os, 'killpg'):
+        threading.Thread(target=_watch_parent, args=(os.getppid(),), daemon=True).start()
     suite = _build_suite(path)
     collected = suite.countTestCases()
     timings = FixtureTimings()
     _instrument({type(case) for case in _walk_cases(suite)}, timings)
 
-    runner = unittest.TextTestRunner(verbosity=verbosity, resultclass=TimingResult)
+    if case_timeout and hasattr(signal, 'SIGALRM'):
+        def handler(_signum, _frame):
+            raise CaseTimeout(f'case exceeded {case_timeout:g}s')
+        signal.signal(signal.SIGALRM, handler)
+
+    result_class = functools.partial(TimingResult, case_timeout=case_timeout)
+    runner = unittest.TextTestRunner(verbosity=verbosity, resultclass=result_class)
     start = time.monotonic()
     result = runner.run(suite)
     wall = time.monotonic() - start
@@ -171,13 +215,16 @@ def _run_file(path, json_out, verbosity):
 
     tests = []
     counts = {'passed': 0, 'failed': 0, 'error': 0, 'skipped': 0,
-              'expected_failure': 0, 'unexpected_success': 0}
+              'expected_failure': 0, 'unexpected_success': 0, 'timed_out': 0}
     for test_id, record in result.records.items():
         outcome = record.get('outcome', 'passed')
         counts[outcome] = counts.get(outcome, 0) + 1
+        if record.get('timed_out'):
+            counts['timed_out'] += 1
         tests.append({
             'id': test_id,
             'outcome': outcome,
+            'timed_out': bool(record.get('timed_out')),
             'case_seconds': record.get('case_seconds'),
             'setUp_seconds': record.get('setUp_seconds'),
             'tearDown_seconds': record.get('tearDown_seconds'),
@@ -212,10 +259,90 @@ def _read_trace(path):
     return events
 
 
-def _run_serial(files, report_dir):
+def _group_alive(pgid):
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # macOS reports EPERM when the group leader is an unreaped zombie.
+        return True
+
+
+def _signal_group(pgid, sig):
+    try:
+        os.killpg(pgid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _terminate_proc(proc, grace):
+    """Terminate one file process and its group; returns (clean, forced).
+
+    Reaping the leader before probing the group avoids macOS's EPERM-on-zombie
+    behavior, which otherwise looks like a live-but-unkillable group.
+    """
+    pgid = proc.pid
+    forced = False
+    if proc.poll() is None:
+        _signal_group(pgid, signal.SIGTERM)
+        try:
+            proc.wait(timeout=grace)
+        except subprocess.TimeoutExpired:
+            _signal_group(pgid, signal.SIGKILL)
+            forced = True
+            try:
+                proc.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                pass
+    else:
+        try:
+            proc.wait(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            pass
+    if _group_alive(pgid):
+        _signal_group(pgid, signal.SIGTERM)
+        deadline = time.monotonic() + grace
+        while time.monotonic() < deadline and _group_alive(pgid):
+            time.sleep(0.05)
+        if _group_alive(pgid):
+            _signal_group(pgid, signal.SIGKILL)
+            forced = True
+            time.sleep(0.1)
+    return not _group_alive(pgid), forced
+
+
+def _collect_payload(path, child_json, trace_path, log_path, wall, returncode):
+    payload = {}
+    if child_json.exists():
+        try:
+            payload = json.loads(child_json.read_text(encoding='utf-8'))
+        except json.JSONDecodeError:
+            payload = {}
+    payload.setdefault('file', path.name)
+    payload['wall_seconds'] = wall
+    payload['returncode'] = returncode
+    payload['log'] = str(log_path)
+    payload['bed_events'] = _read_trace(trace_path)
+    if not payload.get('tests'):
+        payload['error'] = payload.get('error') or 'no tests collected or child crashed'
+    return payload
+
+
+def _run_serial(files, report_dir, *, file_timeout, suite_timeout,
+                case_timeout, cleanup_grace):
     file_reports = []
     overall_start = time.monotonic()
+    suite_deadline = overall_start + suite_timeout
+    interrupted = False
     for index, path in enumerate(files):
+        remaining = suite_deadline - time.monotonic()
+        if remaining <= 0:
+            print(f'[{index + 1}/{len(files)}] {path.name} skipped: suite timeout', flush=True)
+            file_reports.append({'file': path.name, 'not_run': True,
+                                 'reason': 'suite timeout'})
+            continue
         child_json = report_dir / f'{index:02d}-{path.stem}.json'
         trace_path = report_dir / f'{index:02d}-{path.stem}.bed.jsonl'
         log_path = report_dir / f'{index:02d}-{path.stem}.log'
@@ -226,45 +353,81 @@ def _run_serial(files, report_dir):
             '--_run-file', str(path),
             '--_json-out', str(child_json),
             '--_verbosity', '1',
+            '--timeout-case', str(case_timeout),
         ]
-        print(f'[{index + 1}/{len(files)}] {path.name} ...', flush=True)
+        limit = min(file_timeout, remaining)
+        timeout_reason = 'file' if file_timeout <= remaining else 'suite'
+        print(f'[{index + 1}/{len(files)}] {path.name} (limit {limit:.0f}s) ...', flush=True)
         start = time.monotonic()
+        timed_out = False
+        leftovers = False
         with open(log_path, 'w', encoding='utf-8') as log:
             try:
-                completed = subprocess.run(command, cwd=str(INTEGRATIONS), env=env,
-                                           stdout=log, stderr=subprocess.STDOUT)
-                returncode = completed.returncode
+                proc = subprocess.Popen(command, cwd=str(INTEGRATIONS), env=env,
+                                        stdout=log, stderr=subprocess.STDOUT,
+                                        start_new_session=True)
             except OSError as exc:
                 log.write(f'failed to start runner: {exc!r}\n')
-                returncode = 127
-        wall = time.monotonic() - start
-        payload = {}
-        if child_json.exists():
+                payload = {'file': path.name, 'returncode': 127,
+                           'log': str(log_path), 'error': f'failed to start: {exc!r}'}
+                file_reports.append(payload)
+                print(f'    FAIL(127) spawn error', flush=True)
+                continue
+            pgid = proc.pid
             try:
-                payload = json.loads(child_json.read_text(encoding='utf-8'))
-            except json.JSONDecodeError:
-                payload = {}
-        payload.setdefault('file', path.name)
-        payload['wall_seconds'] = wall
-        payload['returncode'] = returncode
-        payload['log'] = str(log_path)
-        payload['bed_events'] = _read_trace(trace_path)
-        if not payload.get('tests'):
-            payload['error'] = payload.get('error') or 'no tests collected or child crashed'
+                returncode = proc.wait(timeout=limit)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                clean, _forced = _terminate_proc(proc, cleanup_grace)
+                returncode = proc.returncode if proc.returncode is not None else -1
+                log.write(f'\n[runner] {timeout_reason} timeout after {limit:.1f}s; '
+                          f'group_killed={clean}\n')
+            except KeyboardInterrupt:
+                interrupted = True
+                clean, _forced = _terminate_proc(proc, cleanup_grace)
+                returncode = proc.returncode if proc.returncode is not None else -1
+                log.write(f'\n[runner] interrupted; group_killed={clean}\n')
+        wall = time.monotonic() - start
+        leftovers = _group_alive(pgid)
+        if leftovers:
+            _terminate_proc(proc, cleanup_grace)
+        payload = _collect_payload(path, child_json, trace_path, log_path, wall, returncode)
+        payload['timed_out'] = timed_out
+        payload['timeout_limit'] = limit if timed_out else None
+        payload['timeout_reason'] = timeout_reason if timed_out else None
+        payload['cleanup_ok'] = not leftovers
+        if leftovers and returncode == 0:
+            payload['returncode'] = returncode = 1
+            payload['error'] = 'leftover child processes after test file exited'
         file_reports.append(payload)
-        status = 'ok' if returncode == 0 else f'FAIL({returncode})'
+        if timed_out:
+            status = f'TIMEOUT({timeout_reason},{limit:.0f}s)'
+        elif interrupted:
+            status = 'INTERRUPTED'
+        else:
+            status = 'ok' if returncode == 0 else f'FAIL({returncode})'
         print(f'    {status} collected={payload.get("collected", "?")} '
               f'executed={payload.get("executed", "?")} {wall:.2f}s', flush=True)
-    return file_reports, time.monotonic() - overall_start
+        if interrupted:
+            for rest in files[index + 1:]:
+                file_reports.append({'file': rest.name, 'not_run': True,
+                                     'reason': 'interrupted'})
+            break
+    return file_reports, time.monotonic() - overall_start, interrupted
 
 
 def _summarize(files, wall):
     totals = {'collected': 0, 'executed': 0, 'passed': 0, 'failed': 0,
-              'error': 0, 'skipped': 0, 'unexpected_success': 0}
+              'error': 0, 'skipped': 0, 'unexpected_success': 0,
+              'file_timeouts': 0, 'case_timeouts': 0, 'not_run': 0,
+              'cleanup_failures': 0}
     tests = []
     bed_ready = []
     bed_events_by_kind = {}
     for report in files:
+        if report.get('not_run'):
+            totals['not_run'] += 1
+            continue
         totals['collected'] += report.get('collected') or 0
         totals['executed'] += report.get('executed') or 0
         counts = report.get('counts') or {}
@@ -273,6 +436,11 @@ def _summarize(files, wall):
         totals['error'] += counts.get('error', 0)
         totals['skipped'] += counts.get('skipped', 0)
         totals['unexpected_success'] += counts.get('unexpected_success', 0)
+        totals['case_timeouts'] += counts.get('timed_out', 0)
+        if report.get('timed_out'):
+            totals['file_timeouts'] += 1
+        if report.get('cleanup_ok') is False:
+            totals['cleanup_failures'] += 1
         for test in report.get('tests') or []:
             tests.append({**test, 'file': report.get('file')})
         for event in report.get('bed_events') or []:
@@ -300,6 +468,12 @@ def _print_summary(run_id, suite, report_dir, summary, files):
     print(f'collected={counts["collected"]} executed={counts["executed"]} '
           f'passed={counts["passed"]} failed={counts["failed"]} '
           f'error={counts["error"]} skipped={counts["skipped"]}')
+    if (counts['file_timeouts'] or counts['case_timeouts'] or counts['not_run']
+            or counts['cleanup_failures']):
+        print(f'file_timeouts={counts["file_timeouts"]} '
+              f'case_timeouts={counts["case_timeouts"]} '
+              f'not_run={counts["not_run"]} '
+              f'cleanup_failures={counts["cleanup_failures"]}')
     bed_ready = summary['bed_ready_seconds']
     if bed_ready:
         print(f'bed_ready: count={len(bed_ready)} '
@@ -326,8 +500,14 @@ def _run_suite(args):
     files = _suite_files(args.suite)
     if not files:
         raise SystemExit(f'no files collected for suite={args.suite}')
-    print(f'run {run_id} suite={args.suite} files={len(files)} report={report_dir}')
-    file_reports, wall = _run_serial(files, report_dir)
+    file_timeout = args.timeout_file or FILE_TIMEOUTS[args.suite]
+    suite_timeout = args.timeout_suite or SUITE_TIMEOUTS[args.suite]
+    print(f'run {run_id} suite={args.suite} files={len(files)} '
+          f'file_timeout={file_timeout:.0f}s suite_timeout={suite_timeout:.0f}s '
+          f'report={report_dir}')
+    file_reports, wall, interrupted = _run_serial(
+        files, report_dir, file_timeout=file_timeout, suite_timeout=suite_timeout,
+        case_timeout=args.timeout_case, cleanup_grace=args.cleanup_grace)
     summary = _summarize(file_reports, wall)
     report = {
         'run_id': run_id,
@@ -338,14 +518,22 @@ def _run_suite(args):
         'cpu_count': os.cpu_count(),
         'git_head': _git('rev-parse', 'HEAD'),
         'git_status': _git('status', '--porcelain').splitlines(),
+        'timeouts': {'file': file_timeout, 'suite': suite_timeout,
+                     'case': args.timeout_case, 'cleanup_grace': args.cleanup_grace},
+        'interrupted': interrupted,
         'files': file_reports,
         'summary': summary,
     }
     (report_dir / 'report.json').write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
     _print_summary(run_id, args.suite, report_dir, summary, file_reports)
-    failed = any(report['returncode'] != 0 or not report.get('tests')
-                 for report in file_reports)
+    failed = interrupted or any(
+        report.get('not_run') or report.get('timed_out')
+        or report.get('cleanup_ok') is False
+        or report.get('returncode') != 0 or not report.get('tests')
+        for report in file_reports)
+    if interrupted:
+        return 130
     return 1 if failed else 0
 
 
@@ -372,13 +560,27 @@ def main(argv=None):
     parser.add_argument('--workers', type=int, default=1,
                         help='accepted for forward compatibility; only 1 is implemented')
     parser.add_argument('--report-dir', default='')
+    parser.add_argument('--timeout-file', type=float, default=0,
+                        help='per-file hard timeout (0 = suite default)')
+    parser.add_argument('--timeout-suite', type=float, default=0,
+                        help='whole-suite hard timeout (0 = suite default)')
+    parser.add_argument('--timeout-case', type=float, default=CASE_TIMEOUT,
+                        help='per-case watchdog budget (0 disables)')
+    parser.add_argument('--cleanup-grace', type=float, default=CLEANUP_GRACE,
+                        help='seconds to wait after SIGTERM before SIGKILL')
     parser.add_argument('--_run-file', dest='run_file', default='')
     parser.add_argument('--_json-out', dest='json_out', default='')
     parser.add_argument('--_verbosity', type=int, default=1)
     args = parser.parse_args(argv)
 
+    for name in ('timeout_file', 'timeout_suite', 'timeout_case', 'cleanup_grace'):
+        value = getattr(args, name)
+        if value < 0:
+            parser.error(f'--{name.replace("_", "-")} must be >= 0')
+
     if args.run_file:
-        return _run_file(Path(args.run_file), args.json_out, args._verbosity)
+        return _run_file(Path(args.run_file), args.json_out, args._verbosity,
+                         case_timeout=args.timeout_case)
     if args.workers != 1:
         raise SystemExit('--workers > 1 is not implemented yet (P3.1)')
     if args.list:

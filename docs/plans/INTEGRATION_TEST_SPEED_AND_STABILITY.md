@@ -423,3 +423,24 @@ INTEGRATION_PYTHON="$(command -v python3)" bash scripts/test-smoke.sh
 - 最慢用例：`test_m2_s3.test_full_s3_flow...` 27.25s、`test_m1_s4.test_advisor_restart...` 22.06s、`test_m1_s4.test_recorder_disconnect...` 21.23s、`test_sm_states.test_drain_deadline...` 15.86s、`test_sm_states.test_reopen...` 11.84s。
 - **flaky 实证（严重）**：3 次运行中 **2 次** 命中 advisor `healthz` 等满 **40s 超时**，`TestBed.start()` 重试第二次 0.6s 内成功。超时那次的四个子进程日志已被 `stop()` 的临时目录清理删除，根因不可查。这既解释了耗时在 187s / 225s 间跳动，也直接验证了 P0.3（去重试、保留失败证据）和 §4.6（有界启动）的必要性；但**不能先删重试再修根因**，否则当前约 2/3 的运行会直接失败。
 - 结论：当前耗时主要来自真实业务等待（drain / 决策投递）与被重试放大的失败路径，而不是进程启动。P0.3 应优先诊断 advisor 冷启动偶发 40s 不健康，再收紧启动预算。
+
+## 12. P0.2 有界执行实测（2026-12-15）
+
+`scripts/test-integration.py` 增加：
+
+- 每个测试文件独立进程组（`start_new_session=True`）；超时 / Ctrl-C 先 SIGTERM 整组、grace 5s 后 SIGKILL，并 `wait` 回收。
+- 硬预算：full 单文件 120s、suite 300s；smoke 单文件 45s、suite 120s；live 单文件 300s、suite 900s；单用例 watchdog 60s。均可通过 `--timeout-file` / `--timeout-suite` / `--timeout-case` / `--cleanup-grace` 覆盖。
+- 子进程监视父 runner：父进程被 SIGKILL 后，文件子进程会终止自己的进程组，避免 TestBed 后代成为孤儿。
+- 超时/中断仍写 `report.json` 与每个文件日志；`not_run`、`timed_out`、`cleanup_ok` 进入报告与退出码。
+
+验收实测：
+
+| 场景 | 结果 |
+|---|---|
+| 正常 full（默认预算） | 50 项全绿，wall 192.51s，无 timeout / cleanup 失败 |
+| `--timeout-file 0.5 --timeout-suite 4` | 8 个文件按时超时终止，其余 8 个 `not_run`，`cleanup_ok=True`，无 `m1-bed-` 残留 |
+| 运行中 SIGINT runner | 退出码 130，`interrupted=True`，报告落盘，无残留 |
+| 运行中 SIGKILL runner | 文件子进程 watchdog 在 ~1s 内终止整组，无残留 |
+| 合成 10s 阻塞用例 + `--timeout-case 0.5` | 0.51s 记录为 `timed_out` error，`addCleanup` 正常执行 |
+
+剩余缺口（后续任务）：P1.1 把剩余 deadline 传入各 helper，减少 watchdog 触发时的半初始化资源；P1.2 补 smoke；P3.1 并行。
