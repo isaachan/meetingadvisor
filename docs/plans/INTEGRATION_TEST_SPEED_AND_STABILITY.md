@@ -463,7 +463,7 @@ P0.1 基线里 advisor 冷启动偶发 40s 不健康，实测得到两个叠加�
 - 失败证据：`INTEGRATION_BED_ARTIFACT_DIR` 下按 `bed-<pid>-<n>-attempt<k>` 保存各组件日志与 pid/returncode 摘要，再清理临时目录。
 - `stop()`：幂等；Bot poller 用 5s 上限并检查线程存活；fake STT 线程存活检查；子进程 SIGTERM → wait → SIGKILL → wait；关闭日志；清理异常汇总后在 `raise_cleanup=True` 时显式抛出。
 
-> 说明：`free_ports()` 仍是端口分配的过渡方案，外部进程抢占端口和 P3 并行下的跨进程冲突仍由 P2 的结构化 ready 协议解决。本任务的动手点是生命周期与失败可见性。
+> 说明：`free_ports()` 是当时的过渡方案；P2 已用结构化 ready 协议替换 TestBed 的端口分配。P3 并行下的跨进程资源隔离仍需在并行 runner 中验证。
 
 ### 13.3 验收实测
 
@@ -528,3 +528,28 @@ P0.1 基线里 advisor 冷启动偶发 40s 不健康，实测得到两个叠加�
 | 保留 | `test_m1_s4` 断线后 0.5s：当前没有公开的“连接已释放”完成信号，保留有界窗口；`test_m1_s5_latency` 的测量循环与各 helper 的有界轮询不改为固定耗时。 |
 
 实测：full 51 项全绿，175.20s（另一次 159.58s）；`drain_acks` 从 89.3s 降到 69.7s，`m2_s3` 负向断言在连续 3 次单跑中通过。未使用 `wait_until(没有消息)` 这类空集合立即通过的写法。
+
+## 18. P2 端口 0 与 ready 协议（2026-12-16）
+
+### 18.1 实现
+
+- 新增 `meeting_shared.ready.write_ready()`：可选路径、自动建目录、同目录临时文件 + `fsync` + `os.replace` 原子替换；payload 固定 `service`、`pid`、`host`、`port`，可附加结构化字段；不写 token。
+- auth：`serve` 新增 `--ready-file`；`--base-url` 在 `--stub` 下可省略并按实际 bind 端口派生。新增 `build_server_for_port()` 先 bind 再构造 service，避免用 0 端口生成 redirect/凭据链接；生产显式 `--base-url` 语义不变。
+- gateway：`serve` 新增 `--ready-file`，bind 后写实际 API host/port；TestBed 用 auth ready 的实际地址传 `--auth-url`。
+- advisor ingest：`start_ingest_thread()` 从 `websockets.serve` 的实际 socket 回传端口，返回 `(stop, port)`，不再回报传入的 0。
+- advisor `serve`：新增 `--ready-file`；`--ingest-url` 默认改为 `None`，未显式提供时用实际 ingest 端口派生 `ws://127.0.0.1:<port>/ingest`，显式生产值保持原义；ingest 先启动，API 绑定后写 `{api:{host,port}, ingest:{host,port}}`，再进入 serve。
+- TestBed：auth / gateway / advisor 全部以 `--port 0` 启动；每次启动与 advisor restart 生成新的 ready 文件，读取时校验 `service` 与当前 `pid`，避免旧地址；删除 `free_port()` / `free_ports()` 及随机端口分配。fake STT 仍自行 bind 0。
+- 测试 helper：`join_says()` 的 `timeout` 参数现在真正传给 `user_says()`（默认 40s）；此前参数被忽略，全量负载下偶发 20s 空回复。
+
+### 18.2 验收实测
+
+| 场景 | 结果 |
+|---|---|
+| auth / gateway / advisor ready 文件 | 含实际端口与 pid；advisor 同时含 `api` / `ingest`；`shared/tests/test_ready.py` 覆盖原子写、附加字段、None no-op |
+| 模块检查 | auth 71、gateway 101（skip 5）、advisor 414、shared 9 全绿；auth/gateway/advisor/shared Ruff、Pyright 通过 |
+| smoke | 1 项黄金链路全绿，6.8s |
+| restart 路径 | `test_m1_s4` 4 项、`test_session_modes` 1 项全绿；restart 使用新 ready 文件并校验新 pid |
+| full | 多次全绿：239.10s / 228.41s / 229.54s / 231.75s；`bed_ready` 23 次约 52–58s，max <3s，无端口占用或启动失败 |
+| 未达成项 | 本轮未取得“连续 5 次全绿”：一次 `test_sm_states` 在 20s 内未收到上线回复（单跑 3/3 绿，已把 join 等待提到 40s），一次 `test_m1_s2` 出现重复决策回复（单跑 7/8 绿，与 ready 协议无关）。两者均非启动/端口失败，留作后续 flaky 治理证据。 |
+
+旧 `free_ports()` 过渡方案已从 TestBed 移除；`test_log_platform_live.py` 的真二进制端口分配不在本项范围。

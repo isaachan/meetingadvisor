@@ -6,10 +6,8 @@ Everything binds to ephemeral ports; stop() is the one-shot teardown.
 import asyncio
 import json
 import os
-import random
 import shutil
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
@@ -50,46 +48,6 @@ def _next_bed_id():
     with _BED_COUNTER_LOCK:
         _BED_COUNTER += 1
         return f'bed-{os.getpid()}-{_BED_COUNTER}'
-
-
-def free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(('127.0.0.1', 0))
-        return sock.getsockname()[1]
-
-
-# Stay below the OS ephemeral range (macOS 49152+, Linux 32768+) so the kernel
-# does not hand one of these ports to an outbound connection before the child
-# binds it. Sequential free_port() also returned duplicates because each socket
-# was closed before the next bind.
-_PORT_LOW, _PORT_HIGH = 20000, 30000
-
-
-def free_ports(count) -> list[int]:
-    """Allocate ``count`` distinct, non-ephemeral ports held until all are found."""
-    sockets = []
-    ports = []
-    try:
-        attempts = 0
-        while len(ports) < count:
-            attempts += 1
-            if attempts > 2000:
-                raise RuntimeError('could not allocate enough test ports')
-            port = random.randrange(_PORT_LOW, _PORT_HIGH)
-            if port in ports:
-                continue
-            sock = socket.socket()
-            try:
-                sock.bind(('0.0.0.0', port))
-            except OSError:
-                sock.close()
-                continue
-            sockets.append(sock)
-            ports.append(port)
-        return ports
-    finally:
-        for sock in sockets:
-            sock.close()
 
 
 def http_get_json(url, timeout=2):
@@ -277,7 +235,7 @@ class FakeImBus:
             self.updates.append((message_id, text))
         return f'om-upd-{len(self.updates)}'
 
-    def user_says(self, service, open_id, text, *, prepare=True):
+    def user_says(self, service, open_id, text, *, prepare=True, timeout=20):
         start = time.monotonic()
         if prepare and text.startswith(('结束会议','同意','拒绝','撤销')):
             self.user_says(service,open_id,'状态',prepare=False)
@@ -289,7 +247,7 @@ class FakeImBus:
             before_dms = len(self.dms)
         service.handle_message(open_id, text, f'om-in-{self._counter}')
         reply = None
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             with self._lock:
                 results = [
@@ -345,10 +303,10 @@ class FakeImBus:
         _trace('bus_card', elapsed=time.monotonic() - start, title=title, ok=False)
         return None
 
-    def join_says(self, service, open_id, text, *, timeout=20):
+    def join_says(self, service, open_id, text, *, timeout=40):
         """Send a 上线 command; the outcome (success command / error link)
         arrives as a DM. Joining has no interim ack, so ack is empty."""
-        result = self.user_says(service,open_id,text)
+        result = self.user_says(service,open_id,text, timeout=timeout)
         return '', result
 
     def dms_to(self, open_id):
@@ -380,6 +338,7 @@ class TestBed:
         self.fast = fast
         self._stopped = False
         self._attempt = 1
+        self._ready_seq = 0
         self.cleanup_errors = []
 
     @property
@@ -402,6 +361,35 @@ class TestBed:
             if proc_name == name:
                 return proc, log
         raise KeyError(name)
+
+    def _ready_file(self, name):
+        self._ready_seq += 1
+        return os.path.join(self.tmp, f'{name}-{self._ready_seq}.ready')
+
+    def _wait_ready(self, name, path, timeout=15):
+        start = time.monotonic()
+        deadline = start + timeout
+        while time.monotonic() < deadline:
+            proc, _log = self._component(name)
+            if proc.poll() is not None:
+                raise StartupError(f'{name} exited before ready '
+                                   f'(rc={proc.returncode}): {self.log_text(name)[-2000:]}')
+            try:
+                with open(path, encoding='utf-8') as handle:
+                    data = json.load(handle)
+            except (OSError, ValueError):
+                time.sleep(0.02)
+                continue
+            if data.get('service') != name:
+                raise StartupError(f'{name} ready file has service={data.get("service")!r}')
+            if data.get('pid') != proc.pid:
+                raise StartupError(f'{name} ready file pid={data.get("pid")!r} '
+                                   f'expected {proc.pid}')
+            _trace('ready', bed_id=self.bed_id, component=name,
+                   elapsed=time.monotonic() - start, data=data)
+            return data
+        raise StartupError(f'{name} did not report ready within {timeout}s: '
+                           f'{self.log_text(name)[-2000:]}')
 
     def _preserve_logs(self):
         dest = os.environ.get('INTEGRATION_BED_ARTIFACT_DIR')
@@ -442,31 +430,37 @@ class TestBed:
         start = time.monotonic()
         _trace('bed_start', bed_id=self.bed_id)
         env = dict(os.environ)
-        # The fake STT binds port 0, so start it before free_port(). Otherwise
-        # the OS can hand one of the just-freed numbers to STT and advisor's
-        # ingest bind fails. The full port-0 ready protocol is task P2.
         self.stt = FakeSttServer().start()
-        auth_port, gateway_port, api_port, ingest_port = free_ports(4)
-        self.ports = {'auth': auth_port, 'gateway': gateway_port,
-                      'api': api_port, 'ingest': ingest_port}
 
+        auth_ready = self._ready_file('auth')
         self._spawn([sys.executable, '-m', 'auth', 'serve', '--stub',
                      '--data-dir', os.path.join(self.tmp, 'auth'),
-                     '--port', str(auth_port),
-                     '--base-url', f'http://127.0.0.1:{auth_port}'],
+                     '--port', '0', '--ready-file', auth_ready],
                     env, 'auth')
+        auth_port = self._wait_ready('auth', auth_ready)['port']
+
+        gateway_ready = self._ready_file('gateway')
         self._spawn([sys.executable, '-m', 'llm_gateway', 'serve',
-                     '--port', str(gateway_port),
-                     '--database', os.path.join(self.tmp, 'gateway.sqlite3')],
+                     '--port', '0', '--ready-file', gateway_ready,
+                     '--database', os.path.join(self.tmp, 'gateway.sqlite3'),
+                     '--auth-url', f'http://127.0.0.1:{auth_port}'],
                     env, 'gateway')
+        gateway_port = self._wait_ready('gateway', gateway_ready)['port']
+        self.ports = {'auth': auth_port, 'gateway': gateway_port}
+
+        advisor_ready = self._ready_file('advisor')
         self._spawn([sys.executable, '-m', 'advisor', 'serve',
                      '--data-dir', os.path.join(self.tmp, 'advisor'),
-                     '--api-port', str(api_port), '--ingest-port', str(ingest_port),
-                     '--ingest-url', f'ws://127.0.0.1:{ingest_port}/ingest',
+                     '--api-port', '0', '--ingest-port', '0',
+                     '--ready-file', advisor_ready,
                      '--stt-url', self.stt.url,
                      '--gateway-url', f'http://127.0.0.1:{gateway_port}',
                      '--auth-url', f'http://127.0.0.1:{auth_port}'] + self._advisor_args(),
                     env, 'advisor')
+        advisor = self._wait_ready('advisor', advisor_ready)
+        api_port = advisor['api']['port']
+        ingest_port = advisor['ingest']['port']
+        self.ports['api'], self.ports['ingest'] = api_port, ingest_port
 
         for name, url in (
             ('auth', f'http://127.0.0.1:{auth_port}/healthz'),
@@ -492,7 +486,7 @@ class TestBed:
         return self
 
     def _spawn(self, command, env, name):
-        log = open(os.path.join(self.tmp, f'{name}.log'), 'w')
+        log = open(os.path.join(self.tmp, f'{name}.log'), 'w')  # noqa: SIM115
         proc = subprocess.Popen(command, env=env, cwd=ROOT, stdout=log, stderr=log)
         self.processes.append((name, proc, log))
         _trace('spawn', bed_id=self.bed_id, component=name, pid=proc.pid)
@@ -592,22 +586,23 @@ class TestBed:
                         pass
                 log.close()
         self.processes = kept
-        api_port, ingest_port = free_ports(2)
+        ready_path = self._ready_file('advisor')
 
-        def spawn():
-            self._spawn([sys.executable, '-m', 'advisor', 'serve',
-                         '--data-dir', os.path.join(self.tmp, 'advisor'),
-                         '--api-port', str(api_port), '--ingest-port', str(ingest_port),
-                         '--ingest-url', f'ws://127.0.0.1:{ingest_port}/ingest',
-                         '--stt-url', self.stt.url,
-                         '--gateway-url',
-                         f'http://127.0.0.1:{self.ports["gateway"]}',
-                         '--auth-url', f'http://127.0.0.1:{self.ports["auth"]}']
-                        + self._advisor_args(), dict(os.environ), 'advisor')
-        self.ports['api'], self.ports['ingest'] = api_port, ingest_port
-        spawn()
+        self._spawn([sys.executable, '-m', 'advisor', 'serve',
+                     '--data-dir', os.path.join(self.tmp, 'advisor'),
+                     '--api-port', '0', '--ingest-port', '0',
+                     '--ready-file', ready_path,
+                     '--stt-url', self.stt.url,
+                     '--gateway-url',
+                     f'http://127.0.0.1:{self.ports["gateway"]}',
+                     '--auth-url', f'http://127.0.0.1:{self.ports["auth"]}']
+                    + self._advisor_args(), dict(os.environ), 'advisor')
         proc, log = self._component('advisor')
         try:
+            advisor = self._wait_ready('advisor', ready_path)
+            api_port = advisor['api']['port']
+            ingest_port = advisor['ingest']['port']
+            self.ports['api'], self.ports['ingest'] = api_port, ingest_port
             wait_healthz(f'http://127.0.0.1:{api_port}/healthz',
                          proc=proc, name='advisor', log=log)
         except BaseException:

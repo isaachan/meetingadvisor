@@ -18,6 +18,7 @@ from .rule_backend import RuleBackend
 from .settings import AdviserSettings
 from .store import SessionStore
 from .stt_client import RemoteSttSessionFactory
+from meeting_shared.ready import write_ready
 from .supervisor import SessionSupervisor
 
 LOG = logging.getLogger(__name__)
@@ -37,8 +38,9 @@ def build_parser():
                        help='API bind address (default 127.0.0.1)')
     serve.add_argument('--api-port', type=int, default=8380)
     serve.add_argument('--ingest-port', type=int, default=8400)
-    serve.add_argument('--ingest-url', default='ws://127.0.0.1:8400/ingest',
-                       help='ingest URL rendered into recorder commands')
+    serve.add_argument('--ingest-url', default=None,
+                       help='ingest URL rendered into recorder commands '
+                            '(default: derived from the bound ingest port)')
     serve.add_argument('--stt-url', default='ws://127.0.0.1:8392')
     serve.add_argument('--gateway-url', default='http://127.0.0.1:8377')
     serve.add_argument('--auth-url', default='http://127.0.0.1:8381')
@@ -50,6 +52,8 @@ def build_parser():
     serve.add_argument('--reply-validity-s', type=float, default=3600)
     serve.add_argument('--poll-interval', type=float, default=0.5,
                        help='supervisor loop interval seconds (default 0.5)')
+    serve.add_argument('--ready-file', default=None,
+                       help='write actual API/ingest bind JSON after startup')
     serve.add_argument('--model', choices=['remote', 'rule'], default='remote')
     serve.add_argument('--remote-backend', choices=['fake', 'opencode'], default='opencode',
                        help='gateway backend tag sent with inference jobs')
@@ -130,6 +134,8 @@ def main() -> None:
 
     ingest = IngestServer(store, RemoteSttSessionFactory(args.stt_url),
                           port=args.ingest_port)
+    stop_ingest, ingest_port = start_ingest_thread(ingest)
+    ingest_url = args.ingest_url or f'ws://127.0.0.1:{ingest_port}/ingest'
     auth_client = HttpAuthClient(args.auth_url)
     meeting_observer = None
     if args.calendar == 'feishu' and not args.calendar_stub:
@@ -153,17 +159,20 @@ def main() -> None:
         docs_fetcher = FeishuDocsFetcher(auth_client)
     api = AdvisorApi(store, supervisor, auth_client=auth_client,
                       calendar_validator=calendar_validator,
-                      ingest_url=args.ingest_url,
+                      ingest_url=ingest_url,
                       approval_ttl_s=settings.approval_ttl_s,
                       drain_deadline_s=settings.drain_deadline_s,
                       idle_timeout_s=settings.idle_timeout_s,
                       docs_fetcher=docs_fetcher)
-    stop_ingest = start_ingest_thread(ingest)
     supervisor.start()
     server = build_api_server(api, host=args.api_host, port=args.api_port,
                               gui_policy=gui_policy)
+    api_host, api_port = args.api_host, server.server_address[1]
+    write_ready(args.ready_file, 'advisor', api_host, api_port,
+                api={'host': api_host, 'port': api_port},
+                ingest={'host': ingest.host, 'port': ingest_port})
     LOG.info('advisor %s: api on %s, ingest on %s (model=%s)',
-             __version__, server.server_address, args.ingest_port, args.model)
+             __version__, server.server_address, ingest_port, args.model)
     def stop(signum, frame):
         threading.Thread(target=server.shutdown, daemon=True).start()
 

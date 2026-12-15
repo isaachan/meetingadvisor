@@ -455,13 +455,15 @@ def start_ingest_thread(server: IngestServer):
     started = threading.Event()
     failure = []
     loop_holder = {}
+    actual = {}
 
     def runner():
         loop = asyncio.new_event_loop()
         loop_holder['loop'] = loop
         asyncio.set_event_loop(loop)
         async def main():
-            async with serve_async(server):
+            async with serve_async(server) as listener:
+                actual['port'] = listener.sockets[0].getsockname()[1]
                 started.set()
                 await asyncio.Event().wait()  # run until stopped
         try:
@@ -477,10 +479,12 @@ def start_ingest_thread(server: IngestServer):
         raise RuntimeError('ingest server failed to start within 5s')
     if failure:
         raise RuntimeError(f'ingest server failed: {failure[0]!r}')
+    if 'port' not in actual:
+        raise RuntimeError('ingest server did not report its port')
 
     def stop():
         loop = loop_holder.get('loop')
         if loop is not None:
             loop.call_soon_threadsafe(lambda: loop.stop())
 
-    return stop
+    return stop, actual['port']

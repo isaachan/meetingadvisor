@@ -481,5 +481,13 @@ def build_server(service: AuthService, host='127.0.0.1', port=8381) -> AuthServe
     return AuthServer((host, port), handler)
 
 
+def build_server_for_port(factory, host='127.0.0.1', port=8381) -> AuthServer:
+    """Bind first, then build the service with the actual listening port."""
+    handler = type('BoundHandler', (_Handler,), {})
+    server = AuthServer((host, port), handler)
+    handler.service = factory(server.server_address[1])
+    return server
+
+
 def serve_forever(server: AuthServer):
     server.serve_forever()

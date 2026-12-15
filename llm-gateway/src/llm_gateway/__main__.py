@@ -11,6 +11,7 @@ from . import __version__
 from .api import GatewayApp, create_server
 from .backends.fake import FakeBackend
 from meeting_shared.jsonlog import setup_logging
+from meeting_shared.ready import write_ready
 from .scheduler import ExecutionScheduler
 from .service import GatewayService, Limits
 from .store import GatewayStore
@@ -45,6 +46,8 @@ def parser():
                        help='OpenCode skill directory (default: packaged skills)')
     serve.add_argument('--auth-url', default='http://127.0.0.1:8381',
                        help='internal auth service URL for read-only tools')
+    serve.add_argument('--ready-file', default=None,
+                       help='write actual bind host/port JSON after startup')
     serve.add_argument('--noam-bin', default='noam', help='noam CLI executable for NSDP lookup')
     serve.add_argument('--jira-url', default=os.environ.get('JIRA_URL', ''),
                        help='trusted HTTPS Jira Data Center base URL for read-only queries')
@@ -110,6 +113,7 @@ def main(argv=None):
         scheduler.start()
         server = create_server(GatewayApp(service, scheduler),
                                host=args.host, port=args.port)
+        write_ready(args.ready_file, 'gateway', args.host, server.server_address[1])
         expiry_stop = threading.Event()
 
         def sweep():
