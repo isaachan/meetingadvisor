@@ -20,6 +20,7 @@
     #feishu-card-delivery .top::after { content:"原生卡片"; margin-left:auto; color:var(--muted-ink); white-space:nowrap; font-size:11px; }
     #feishu-card-delivery .browser .top::after { content:"网页"; }
     #feishu-card-delivery .dialog .top::after { content:"原生弹窗"; }
+    #feishu-card-delivery .chat .top::after { content:"私聊菜单"; }
     #feishu-card-delivery .avatar { width:17px; height:17px; border:1px solid var(--line); border-radius:4px; display:inline-flex; align-items:center; justify-content:center; font-size:11px; }
     #feishu-card-delivery .content { display:flex; flex-direction:column; gap:12px; padding:15px 13px; }
     #feishu-card-delivery .buttons { display:flex; flex-wrap:wrap; gap:8px; }
@@ -54,6 +55,46 @@
     @media(pointer:coarse) { #feishu-card-delivery button { min-height:44px; } }
     @media(prefers-reduced-motion:reduce) { #feishu-card-delivery .sketch { transition:none; } }
   </style>
+
+  <div class="section">
+    <div class="section-label"><h2>会中随时召唤 · 菜单「当前状态」或发送「状态」</h2><span class="small">每次查询都在对话底部新发控制卡，不用翻找旧消息</span></div>
+    <div class="route">
+      <div class="plate">
+        <div class="cue">H1 · 会参谋建议已把旧控制卡顶走</div>
+        <article class="sketch chat" id="fc-summon" aria-label="通过机器人菜单或状态消息召唤控制卡">
+          <div class="top"><span class="avatar">会</span>与会参谋私聊</div>
+          <div class="content">
+            <p class="small">↑ 较早的状态卡已在上方</p>
+            <div class="rule"></div>
+            <p>会参谋建议 · ……</p><p>会参谋建议 · ……</p><p>会参谋建议 · ……</p>
+            <div class="rule"></div>
+            <p class="small">聊天输入区的机器人菜单</p>
+            <div class="buttons"><button class="main" data-go="fc-current">当前状态</button><button data-go="fc-meetings">会议列表</button><button data-go="fc-settings">连接与设置</button></div>
+            <label>文字兜底<input readonly value="状态" aria-label="私聊发送状态即可获取新控制卡"></label>
+          </div>
+        </article>
+        <p class="caption">点击菜单或发送「状态」→ 按查询结果显示 H2 或 H3。菜单不依赖历史卡片；固定词直接查询业务状态，不依赖模型理解或对话上下文。</p>
+      </div>
+      <svg class="arrow" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3"><path class="across" d="M1 9H29 M23 3L29 9 23 15"/><path class="down" d="M12 1V26 M6 20L12 26 18 20"/></svg>
+      <div class="plate">
+        <div class="cue">H2 · 有本人负责的会话 → 底部新发</div>
+        <article class="sketch" id="fc-current" aria-label="重新召唤的最新会话控制卡">
+          <div class="top"><span class="avatar">会</span>会参谋 · 当前状态</div>
+          <div class="content"><h3>项目例会</h3><p class="small">状态截至本次查询</p><div class="rows"><span>会话：进行中</span><span>本场连接：已连接</span><span>声音数据：正在接收</span></div><div class="buttons"><button class="main" data-go="fc-stop">停止本场会参谋</button><button data-go="fc-approval">管理订阅</button><button data-go="fc-current">刷新状态</button></div><p class="small">找不到这张卡？随时点菜单「当前状态」，或发送「状态」。</p></div>
+        </article>
+        <p class="caption">每次召唤都重新查询并发送新卡，操作凭证也重新签发；不重建会话。等待连接时呈现 B3，已有多个会话时列出具体对象供选择。</p>
+      </div>
+      <span class="branch" style="align-self:center">或</span>
+      <div class="plate">
+        <div class="cue">H3 · 查询分支：当前无会话或订阅</div>
+        <article class="sketch" id="fc-current-empty" aria-label="当前没有会话和订阅卡片">
+          <div class="top"><span class="avatar">会</span>会参谋 · 当前状态</div>
+          <div class="content"><h3>当前没有进行中的会议或订阅</h3><p>你可以为一场会议开启会参谋，或申请订阅其他会议的建议。</p><div class="buttons"><button class="main" data-go="fc-meetings">选择会议</button><button data-go="fc-home">查看使用入口</button></div></div>
+        </article>
+        <p class="caption">H2 与 H3 是互斥结果。仅有订阅时显示订阅状态、撤回或退订，不显示停止会议。查询失败则明确报错、可重试，不误报为空。</p>
+      </div>
+    </div>
+  </div>
 
   <div class="section">
     <div class="section-label"><h2>共同入口 · 先选这次要做什么</h2><span class="small">私聊发送「开始」→ Bot 发送一张新的导航卡</span></div>
@@ -111,52 +152,58 @@
   </div>
 
   <div class="section">
-    <div class="section-label"><h2>开启路径 · 一张准备卡，逐项变成就绪</h2><span class="small">本次准备内更新原卡；超出平台有效期则重新发送</span></div>
+    <div class="section-label"><h2>开启路径 · 先完成账号配置，再建立会话并连接客户端</h2><span class="small">开启前只检查飞书与 Jira；客户端连接在会话建立后确认</span></div>
     <div class="route">
       <div class="plate">
         <div class="cue">B1 · 已选中具体会议</div>
         <article class="sketch" id="fc-prepare" aria-label="会议准备未完成卡片">
           <div class="top"><span class="avatar">会</span>会参谋 · 项目例会</div>
           <div class="content">
-            <h3>再准备两项，就能开启</h3>
+            <h3>连接 Jira 后，就能开启</h3>
             <div class="rows"><span>✓ 飞书已连接</span><span>○ Jira 待连接</span><button data-go="fc-jira">连接 Jira ↗</button><span class="small">让会参谋能读取你有权限访问的工单。</span></div>
             <div class="rule"></div>
-            <div class="rows"><span>○ 桌面客户端待连接</span><button data-go="fc-ready">安装并连接客户端 ↗</button><span class="small">在电脑上登录同一飞书账号，按指引完成声音接入准备。</span></div>
-            <p class="small">完成以上两项后显示「开启会参谋」。</p>
-            <button data-go="fc-ready">刷新准备状态</button>
+            <p>开启后，需要在电脑上使用会参谋客户端连接本场会议。</p>
+            <button data-go="fc-client-guide">客户端下载与使用指引 ↗</button>
+            <button data-go="fc-ready">刷新账号配置</button>
           </div>
         </article>
-        <p class="caption">已有配置直接复用。网页保存、客户端连接后，由服务端更新卡片；更新未及时显示时可手动刷新。</p>
+        <p class="caption">这里只检查账号配置。客户端指引是帮助入口，不检测安装、运行或权限，也不作为开启前的检查项。</p>
       </div>
       <svg class="arrow" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3"><path class="across" d="M1 9H29 M23 3L29 9 23 15"/><path class="down" d="M12 1V26 M6 20L12 26 18 20"/></svg>
       <div class="plate">
-        <div class="cue">B2 · 两项完成，同一张准备卡变为</div>
-        <article class="sketch" id="fc-ready" aria-label="会议准备就绪卡片">
+        <div class="cue">B2 · 飞书、Jira 配置完成后</div>
+        <article class="sketch" id="fc-ready" aria-label="账号配置完成可开启会话卡片">
           <div class="top"><span class="avatar">会</span>会参谋 · 项目例会</div>
           <div class="content">
-            <h3>准备好了</h3>
-            <div class="rows"><span>✓ 飞书已连接</span><span>✓ Jira 已连接</span><span>✓ 桌面客户端已就绪</span></div>
+            <h3>可以开启会参谋了</h3>
+            <div class="rows"><span>✓ 飞书已连接</span><span>✓ Jira 已连接</span></div>
             <div class="rule"></div>
-            <p>开启后，将通过桌面客户端接入本场会议声音，把建议发给你。</p>
+            <p>先建立本场会参谋会话，再在电脑上打开客户端，连接这场会议。</p>
             <button class="main full" data-go="fc-starting">开启会参谋</button>
             <div class="buttons"><button data-go="fc-meetings">换一场会议</button></div>
           </div>
         </article>
-        <p class="caption">普通老用户通常直接到这一步。配置完成本身不会自动开启会议。</p>
+        <p class="caption">无需提前证明客户端在线。配置完成不会自动开启；用户点击后才创建本场会话。</p>
       </div>
       <svg class="arrow" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3"><path class="across" d="M1 9H29 M23 3L29 9 23 15"/><path class="down" d="M12 1V26 M6 20L12 26 18 20"/></svg>
       <div class="plate">
-        <div class="cue">B3 · 点击开启后 → 收到声音才进入 D1</div>
-        <article class="sketch" id="fc-starting" aria-label="正在连接会议卡片">
+        <div class="cue">B3 · 会话建立后，等待本场客户端连接</div>
+        <article class="sketch" id="fc-starting" aria-label="会话已建立等待本场客户端连接卡片">
           <div class="top"><span class="avatar">会</span>会参谋 · 项目例会</div>
           <div class="content">
-            <h3>正在连接会议…</h3>
-            <div class="rows"><span>✓ 开启请求已接收</span><span>✓ 桌面客户端已连接</span><span>○ 等待会议声音接入</span></div>
-            <p>请在电脑上加入本场飞书会议。</p>
-            <div class="buttons"><button data-go="fc-disconnected">连接帮助</button><button data-go="fc-stop">取消开启</button></div>
+            <h3>会话已建立，等待客户端连接</h3>
+            <div class="rows"><span>✓ 本场会参谋会话已建立</span><span>本场连接：等待客户端接入</span></div>
+            <p>请在电脑上打开客户端，登录同一飞书账号，选择本场会议并开始连接。</p>
+            <div class="buttons"><button class="main" data-go="fc-client-guide">查看客户端指引 ↗</button><button data-go="fc-stream-connected">刷新本场状态</button><button data-go="fc-stop">停止会参谋</button></div>
+            <p class="small">随时点菜单「当前状态」，或发送「状态」，重新获取控制卡。</p>
           </div>
         </article>
-        <p class="caption">收到声音后自动变为「正在听会」。超时则改成具体问题和修复按钮，避免一直转圈。</p>
+        <p class="caption">本场音频通道握手建立后，原卡更新为下方状态 ↓</p>
+        <article class="sketch" id="fc-stream-connected" aria-label="本场客户端已连接等待音频数据卡片" style="margin-top:12px">
+          <div class="top"><span class="avatar">会</span>会参谋 · 项目例会</div>
+          <div class="content"><h3>已连接，等待声音数据</h3><div class="rows"><span>本场连接：已连接</span><span>声音数据：尚未收到</span></div><div class="buttons"><button data-go="fc-current">刷新本场状态</button><button data-go="fc-stop">停止会参谋</button></div></div>
+        </article>
+        <p class="caption">收到数据后进入 D1。判断依据是本场实际连接与数据接收，不推断安装、权限或音频内容；查询失败时显示状态暂不可用。</p>
       </div>
     </div>
   </div>
@@ -244,9 +291,9 @@
         <div class="cue">D1 · 开启路径 B3 收到会议声音后</div>
         <article class="sketch" id="fc-running" aria-label="会议正在工作卡片">
           <div class="top"><span class="avatar">会</span>会参谋 · 项目例会</div>
-          <div class="content"><h3>正在听会</h3><div class="rows"><span>✓ 会议声音已接入</span><span>✓ 建议发送到你的飞书私聊</span></div><div class="rule"></div><p>订阅者：2 人 · 待审批：1 人（示例）</p><div class="buttons"><button data-go="fc-approval">管理订阅</button><button data-go="fc-invite">获取订阅邀请</button><button data-go="fc-stop">停止会参谋</button></div></div>
+          <div class="content"><h3>正在接收会议声音</h3><div class="rows"><span>✓ 本场音频通道已连接</span><span>✓ 正在接收客户端声音数据</span></div><div class="rule"></div><p>订阅者：2 人 · 待审批：1 人（示例）</p><div class="buttons"><button data-go="fc-approval">管理订阅</button><button data-go="fc-invite">获取订阅邀请</button><button data-go="fc-stop">停止会参谋</button></div><p class="small">随时点菜单「当前状态」，或发送「状态」，获取最新控制卡。</p></div>
         </article>
-        <p class="caption">建议独立发送。「获取订阅邀请」让 Bot 新发 G3，由负责人通过消息菜单手动转发，不直接唤起分享面板。</p>
+        <p class="caption">接收数据不等于音频中一定有人声。会中建议独立发送；菜单可随时在底部召唤新卡。「获取订阅邀请」新发 G3，手动转发。</p>
       </div>
       <svg class="arrow" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3"><path class="across" d="M1 9H29 M23 3L29 9 23 15"/><path class="down" d="M12 1V26 M6 20L12 26 18 20"/></svg>
       <div class="plate">
@@ -284,9 +331,9 @@
         <div class="cue">E2 · 会中声音连接中断</div>
         <article class="sketch" id="fc-disconnected" aria-label="声音中断恢复卡片">
           <div class="top"><span class="avatar">会</span>会参谋 · 项目例会</div>
-          <div class="content"><h3>暂时听不到会议声音</h3><p>桌面客户端已断开，新建议暂时无法生成。</p><p>请在电脑上重新打开客户端，并确认仍在本场飞书会议。</p><div class="buttons"><button class="main" data-go="fc-ready">打开客户端指引 ↗</button><button data-go="fc-stop">停止会参谋</button></div></div>
+          <div class="content"><h3>本场声音连接已中断</h3><p>服务端暂时无法接收本场的新声音数据。</p><p>请检查电脑上的客户端与网络，并确认仍在本场飞书会议。</p><div class="buttons"><button class="main" data-go="fc-client-guide">查看客户端指引 ↗</button><button data-go="fc-starting">刷新本场状态</button><button data-go="fc-stop">停止会参谋</button></div></div>
         </article>
-        <p class="caption">自动恢复后回到 D1，并通知「已恢复听会」。Jira 失效只标记工单能力受限，单独给重新连接入口。</p>
+        <p class="caption">只陈述本场连接事实，不推断客户端进程是否退出。重新收到本场数据后回到 D1，并通知恢复。Jira 失效单独提示工单能力受限。</p>
       </div>
       <div class="plate">
         <div class="cue">E3 · 从新获取的导航卡进入</div>
@@ -300,8 +347,8 @@
   </div>
 
   <div class="section">
-    <div class="section-label"><h2>卡片之外 · token 在专用网页提交，完成后回到原卡片</h2></div>
-    <div class="pair">
+    <div class="section-label"><h2>卡片之外 · 凭据网页与客户端使用指引</h2></div>
+    <div class="parallel">
       <div class="plate">
         <div class="cue">F1 · 点击「连接 Jira」后打开的安全网页</div>
         <article class="sketch browser" id="fc-jira" aria-label="Jira 安全网页示意">
@@ -310,7 +357,6 @@
         </article>
         <p class="caption">保存成功由服务端更新原卡；用户点击「返回飞书」回到 Bot。验证失败留在本页说明原因；卡片另有刷新入口。</p>
       </div>
-      <svg class="arrow" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3"><path class="across" d="M1 9H37 M31 3L37 9 31 15"/><path class="down" d="M12 1V26 M6 20L12 26 18 20"/></svg>
       <div class="plate">
         <div class="cue">F2 · 异常分支：打开的页面链接已过期</div>
         <article class="sketch browser" id="fc-link-expired" aria-label="过期链接页面示意">
@@ -320,6 +366,14 @@
         <article class="sketch" id="fc-refresh-link" aria-label="获取新链接卡片" style="margin-top:14px">
           <div class="top"><span class="avatar">会</span>会参谋 · 项目例会</div><div class="content"><h3>继续连接 Jira</h3><p>上一条链接已失效，请重新获取。</p><button class="main" data-go="fc-jira">获取新链接</button></div>
         </article>
+      </div>
+      <div class="plate">
+        <div class="cue">F3 · 使用指引网页，无设备检测</div>
+        <article class="sketch browser" id="fc-client-guide" aria-label="客户端下载和连接指引网页">
+          <div class="top">网页 · 客户端指引</div>
+          <div class="content"><h3>用电脑连接本场会议</h3><p>1. 下载并打开会参谋客户端。</p><p>2. 登录与 Bot 相同的飞书账号。</p><p>3. 在 Bot 开启本场会话后，在客户端选择该会议并开始连接。</p><p>4. 按客户端提示完成系统权限设置。</p><p class="small">若还未开启会话，请先返回飞书完成开启。</p><button class="main" data-go="fc-starting">返回飞书查看本场状态 ↗</button></div>
+        </article>
+        <p class="caption">官网提供安装包和操作说明；打开网页不代表已安装或就绪。Bot 只在会话建立后观察本场实际连接与数据。</p>
       </div>
     </div>
   </div>
@@ -352,7 +406,7 @@
       </div>
     </div>
   </div>
-  <p class="endnote">平台边界：JSON 2.0 卡片发送后 14 天内可交互和更新；超过后发送「开始」获取新卡，业务状态仍保留。有效期内的旧卡操作也要校验最新状态。边框、字号与按钮外观由飞书原生组件呈现；图中仅为布局简笔示意。箭头与点击定位只用于阅读本图，不代表飞书能滚动定位任意旧卡。姓名、会议和人数均为示例。</p>
+  <p class="endnote">时效边界：平台 JSON 2.0 回调交互、更新有效期为发送后 14 天；应用操作凭证和 OAuth／凭据链接另有有效期。卡片被顶走、按钮失效时，点原生菜单「当前状态」或发送「状态」，重新查询并在底部新发控制卡；需要授权时再生成新链接。客户端指引使用普通官网地址。卡片更新不会把旧消息移到底部；旧操作始终校验本人权限与当前会话状态。查询与召唤逻辑属于待实现设计。图中外观为原生组件布局草图；点击仅定位示意。姓名、会议和人数均为示例。</p>
   <div class="announcer" aria-live="polite" id="fc-announcer"></div>
   <script>
     (() => {
