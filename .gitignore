@@ -12,6 +12,7 @@ dist/
 .coverage
 coverage.xml
 htmlcov/
+test-results/
 config.yaml
 session.yaml
 config.*.yaml

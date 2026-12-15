@@ -19,6 +19,37 @@ from urllib import request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 
+_TRACE_LOCK = threading.Lock()
+_BED_COUNTER = 0
+_BED_COUNTER_LOCK = threading.Lock()
+
+
+def _trace(event, **fields):
+    """Append one structured timing event when INTEGRATION_BED_TRACE is set.
+
+    Timing instrumentation must never affect test outcomes, so tracing is a
+    no-op by default and I/O failures are ignored.
+    """
+    path = os.environ.get('INTEGRATION_BED_TRACE')
+    if not path:
+        return
+    record = {'event': event, 'monotonic': time.monotonic(), 'wall': time.time()}
+    record.update(fields)
+    line = json.dumps(record, ensure_ascii=False)
+    with _TRACE_LOCK:
+        try:
+            with open(path, 'a', encoding='utf-8') as handle:
+                handle.write(line + '\n')
+        except OSError:
+            pass
+
+
+def _next_bed_id():
+    global _BED_COUNTER
+    with _BED_COUNTER_LOCK:
+        _BED_COUNTER += 1
+        return f'bed-{os.getpid()}-{_BED_COUNTER}'
+
 
 def free_port() -> int:
     with socket.socket() as sock:
@@ -32,24 +63,33 @@ def http_get_json(url, timeout=2):
         return json.loads(response.read())
 
 
-def wait_until(predicate, timeout=15.0, interval=0.1):
-    deadline = time.monotonic() + timeout
+def wait_until(predicate, timeout=15.0, interval=0.1, *, desc=''):
+    start = time.monotonic()
+    deadline = start + timeout
+    ok = False
     while time.monotonic() < deadline:
         if predicate():
-            return True
+            ok = True
+            break
         time.sleep(interval)
-    return False
+    _trace('wait', desc=desc or getattr(predicate, '__name__', 'predicate'),
+           elapsed=time.monotonic() - start, ok=ok, timeout=timeout, interval=interval)
+    return ok
 
 
 def wait_healthz(url, timeout=40):
-    deadline = time.monotonic() + timeout
+    start = time.monotonic()
+    deadline = start + timeout
+    ok = False
     while time.monotonic() < deadline:
         try:
             if http_get_json(url).get('status') == 'ok':
-                return True
+                ok = True
+                break
         except Exception:
             time.sleep(0.1)
-    return False
+    _trace('health_wait', url=url, elapsed=time.monotonic() - start, ok=ok, timeout=timeout)
+    return ok
 
 
 class FakeSttServer:
@@ -65,9 +105,12 @@ class FakeSttServer:
         self.stop_signal = None
 
     def start(self):
+        start = time.monotonic()
         self.thread = threading.Thread(target=self._serve, daemon=True)
         self.thread.start()
         self.started.wait(timeout=5)
+        _trace('stt_ready', elapsed=time.monotonic() - start,
+               ok=self.started.is_set(), error=repr(getattr(self, 'start_error', None)))
         return self
 
     def _serve(self):
@@ -124,10 +167,13 @@ class FakeSttServer:
             self.loop.close()
 
     def stop(self):
+        start = time.monotonic()
         if self.stop_signal is not None and not self.loop.is_closed():
             self.loop.call_soon_threadsafe(self.stop_signal.set)
         if self.thread is not None:
             self.thread.join(timeout=5)
+        _trace('stt_stop', elapsed=time.monotonic() - start,
+               alive=self.thread.is_alive() if self.thread is not None else None)
 
     @property
     def url(self):
@@ -169,6 +215,7 @@ class FakeImBus:
         return f'om-upd-{len(self.updates)}'
 
     def user_says(self, service, open_id, text, *, prepare=True):
+        start = time.monotonic()
         if prepare and text.startswith(('结束会议','同意','拒绝','撤销')):
             self.user_says(service,open_id,'状态',prepare=False)
         elif prepare and text.startswith('取消订阅'):
@@ -195,16 +242,23 @@ class FakeImBus:
                     if len(self.replies) > before_replies else None
                 )
             if results:
+                _trace('bus_message', elapsed=time.monotonic() - start, kind='dm',
+                       title=message_title(results[-1]))
                 return results[-1]
             if reply is not None and message_title(reply) != '正在处理':
+                _trace('bus_message', elapsed=time.monotonic() - start, kind='reply',
+                       title=message_title(reply))
                 return reply
             time.sleep(0.02)
+        _trace('bus_message', elapsed=time.monotonic() - start,
+               kind='timeout', title=message_title(reply) if reply is not None else '')
         if reply is not None:
             return reply
         return ''
 
     def card_says(self, service, open_id, text, title, *, timeout=20):
         """Send text and return the first card whose title matches ``title``."""
+        start = time.monotonic()
         self._counter += 1
         with self._lock:
             before_dms = len(self.dms)
@@ -222,8 +276,10 @@ class FakeImBus:
                     if message_title(message) == title
                 ]
             if cards:
+                _trace('bus_card', elapsed=time.monotonic() - start, title=title, ok=True)
                 return cards[-1]
             time.sleep(0.02)
+        _trace('bus_card', elapsed=time.monotonic() - start, title=title, ok=False)
         return None
 
     def join_says(self, service, open_id, text, *, timeout=20):
@@ -248,6 +304,7 @@ class TestBed:
 
     def __init__(self, *, nsdp='stub', auto_personal_tokens=True,
                  extra_advisor_args=()):
+        self.bed_id = _next_bed_id()
         self.tmp = tempfile.mkdtemp(prefix='m1-bed-')
         self.processes = []
         self.ports = {}
@@ -269,11 +326,14 @@ class TestBed:
 
     def start(self):
         last_error = None
-        for _attempt in range(2):
+        for attempt in range(2):
+            _trace('bed_start_attempt', bed_id=self.bed_id, attempt=attempt + 1)
             try:
                 self._start_once()
                 return self
             except Exception as exc:  # noqa: BLE001 - cold-start flake retry
+                _trace('bed_start_failed', bed_id=self.bed_id, attempt=attempt + 1,
+                       error=repr(exc))
                 last_error = exc
                 self.stop()
                 self.processes = []
@@ -283,6 +343,8 @@ class TestBed:
         raise AssertionError(f'bed failed to start twice: {last_error}')
 
     def _start_once(self):
+        start = time.monotonic()
+        _trace('bed_start', bed_id=self.bed_id)
         env = dict(os.environ)
         auth_port, gateway_port, api_port, ingest_port = (free_port() for _ in range(4))
         self.ports = {'auth': auth_port, 'gateway': gateway_port,
@@ -310,23 +372,27 @@ class TestBed:
         assert wait_healthz(f'http://127.0.0.1:{auth_port}/healthz'), 'auth healthz timeout'
         assert wait_healthz(f'http://127.0.0.1:{gateway_port}/healthz'), 'gateway healthz timeout'
         assert wait_healthz(f'http://127.0.0.1:{api_port}/healthz'), 'advisor healthz timeout'
+        _trace('bed_health_ok', bed_id=self.bed_id, elapsed=time.monotonic() - start)
 
         from bot.advisor_client import AdvisorClient
         from bot.service import BotService
         from bot_model_fixture import ScenarioModel
         self.bus = FakeImBus()
-        from bot_model_fixture import ScenarioModel
         self.service = BotService(AdvisorClient(f'http://127.0.0.1:{api_port}'),
                                   self.bus, poll_interval=0.1, model=ScenarioModel())
         self.service.start_polling()
+        _trace('bed_ready', bed_id=self.bed_id, elapsed=time.monotonic() - start)
         return self
 
     def _spawn(self, command, env, name):
         log = open(os.path.join(self.tmp, f'{name}.log'), 'w')
         proc = subprocess.Popen(command, env=env, cwd=ROOT, stdout=log, stderr=log)
         self.processes.append((name, proc, log))
+        _trace('spawn', bed_id=self.bed_id, component=name, pid=proc.pid)
 
     def stop(self):
+        start = time.monotonic()
+        _trace('bed_stop_start', bed_id=self.bed_id)
         if self.service is not None:
             self.service.stop_polling()
             self.service.store.close()
@@ -345,6 +411,8 @@ class TestBed:
         for _name, _proc, log in self.processes:
             log.close()
         shutil.rmtree(self.tmp, ignore_errors=True)
+        _trace('bed_stop_done', bed_id=self.bed_id,
+               elapsed=time.monotonic() - start)
 
     def admin_sessions(self):
         return http_get_json(
@@ -361,6 +429,8 @@ class TestBed:
         """Kill the advisor process and bring it back on fresh ports with the
         same data directory (supervisor restart-recovery path). Rebuilds the
         BotService against the new API port, preserving the fake IM bus."""
+        restart_start = time.monotonic()
+        _trace('advisor_restart_start', bed_id=self.bed_id)
         kept = [(name, proc, log) for name, proc, log in self.processes
                 if name != 'advisor']
         for name, proc, log in self.processes:
@@ -395,6 +465,8 @@ class TestBed:
         self.service = BotService(AdvisorClient(f'http://127.0.0.1:{api_port}'),
                                   self.bus, poll_interval=0.1, model=ScenarioModel())
         self.service.start_polling()
+        _trace('advisor_restart_ready', bed_id=self.bed_id,
+               elapsed=time.monotonic() - restart_start)
 
     # conveniences for tests --------------------------------------------------
 
@@ -537,7 +609,8 @@ class TestBed:
 
     @staticmethod
     def drain_acks(ws, want_sequence, timeout=15):
-        deadline = time.monotonic() + timeout
+        start = time.monotonic()
+        deadline = start + timeout
         acked = 0
         while time.monotonic() < deadline:
             try:
@@ -547,5 +620,9 @@ class TestBed:
             if message.get('type') == 'ack':
                 acked = max(acked, message['sequence'])
                 if acked >= want_sequence:
+                    _trace('drain_acks', elapsed=time.monotonic() - start,
+                           acked=acked, want=want_sequence, ok=True)
                     return acked
+        _trace('drain_acks', elapsed=time.monotonic() - start,
+               acked=acked, want=want_sequence, ok=False)
         return acked
