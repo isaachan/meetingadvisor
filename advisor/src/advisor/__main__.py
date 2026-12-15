@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import math
 import signal
 import threading
 from pathlib import Path
@@ -22,7 +23,7 @@ from .supervisor import SessionSupervisor
 LOG = logging.getLogger(__name__)
 
 
-def main() -> None:
+def build_parser():
     parser = argparse.ArgumentParser(description='会参谋云端会话核心（advisor 节点）')
     parser.add_argument('--version', action='version', version=__version__)
     sub = parser.add_subparsers(dest='command', required=True)
@@ -47,6 +48,8 @@ def main() -> None:
     serve.add_argument('--approval-ttl-s', type=float, default=1800)
     serve.add_argument('--drain-deadline-s', type=float, default=600)
     serve.add_argument('--reply-validity-s', type=float, default=3600)
+    serve.add_argument('--poll-interval', type=float, default=0.5,
+                       help='supervisor loop interval seconds (default 0.5)')
     serve.add_argument('--model', choices=['remote', 'rule'], default='remote')
     serve.add_argument('--remote-backend', choices=['fake', 'opencode'], default='opencode',
                        help='gateway backend tag sent with inference jobs')
@@ -66,7 +69,30 @@ def main() -> None:
                        help='re-authorization DM reminder interval seconds')
     serve.add_argument('--gui-min-supported', default='',
                        help='minimum GUI client version (X.Y.Z); empty disables the gate')
+    return parser
 
+
+def build_settings(args):
+    if min(args.observe_poll_s, args.observe_timeout_s, args.max_observation_age_s,
+           args.approval_ttl_s, args.drain_deadline_s, args.reply_validity_s) <= 0:
+        raise ValueError('meeting observation budgets must be positive')
+    if not math.isfinite(args.poll_interval) or args.poll_interval <= 0:
+        raise ValueError('poll interval must be positive and finite')
+    return AdviserSettings(remote_url=args.gateway_url,
+                           remote_backend=args.remote_backend,
+                           decision_output=args.decision_output,
+                           observe_poll_s=args.observe_poll_s,
+                           observe_timeout_s=args.observe_timeout_s,
+                           max_observation_age_s=args.max_observation_age_s,
+                           approval_ttl_s=args.approval_ttl_s,
+                           drain_deadline_s=args.drain_deadline_s,
+                           reply_validity_s=args.reply_validity_s,
+                           poll_interval=args.poll_interval,
+                           nsdp_nag_seconds=args.nsdp_nag_s)
+
+
+def main() -> None:
+    parser = build_parser()
     args = parser.parse_args()
     setup_logging('advisor', version=__version__)
 
@@ -82,22 +108,14 @@ def main() -> None:
     if gui_policy is not None:
         LOG.info('gui policy: min_supported=%s', gui_policy.min_supported)
 
+    try:
+        settings = build_settings(args)
+    except ValueError as exc:
+        parser.error(str(exc))
+
     database = args.data_dir / 'adviser.sqlite3'
     if not database.exists():
         SessionStore.initialize(database)
-    if min(args.observe_poll_s, args.observe_timeout_s, args.max_observation_age_s,
-           args.approval_ttl_s, args.drain_deadline_s, args.reply_validity_s) <= 0:
-        parser.error('meeting observation budgets must be positive')
-    settings = AdviserSettings(remote_url=args.gateway_url,
-                                remote_backend=args.remote_backend,
-                                decision_output=args.decision_output,
-                                observe_poll_s=args.observe_poll_s,
-                                observe_timeout_s=args.observe_timeout_s,
-                                max_observation_age_s=args.max_observation_age_s,
-                                approval_ttl_s=args.approval_ttl_s,
-                                drain_deadline_s=args.drain_deadline_s,
-                                reply_validity_s=args.reply_validity_s,
-                                nsdp_nag_seconds=args.nsdp_nag_s)
     store = SessionStore(database)
 
     # The gateway's scoped tool does actual NSDP lookups on demand; advisor only

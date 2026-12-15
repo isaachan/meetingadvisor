@@ -499,3 +499,10 @@ P0.1 基线里 advisor 冷启动偶发 40s 不健康，实测得到两个叠加�
 | 稳定性 | 新 bed、无历史授权污染；WS 用上下文管理；按钮走真实 renderer + `handle_card` |
 
 订阅 fan-out、撤销、重启/断线恢复仍只在 full；门禁（§4.8）与 CI 触发规则本轮未改，待 D1 决策。
+
+## 15. P1.3 有效时间参数（2026-12-15）
+
+- advisor `serve` 新增 `--poll-interval`，默认 **0.5s**，映射到 `AdviserSettings.poll_interval`；校验必须为正且有限（拒绝 `0`、负数、`nan`、`inf`），默认启动行为不变。
+- CLI 构造拆为 `build_parser()` / `build_settings(args)`，校验在打开数据库前完成；`main()` 仅负责把 `ValueError` 转成 `parser.error`。
+- 新增 `advisor/tests/test_cli.py`：默认值、显式 `0.05`、非正/非有限拒绝、既有预算校验仍在。共 4 项，advisor 单测 414 项通过。
+- `docs/DEPLOYMENT.md` 记录新参数；TestBed 尚未传 `--poll-interval`，按用例启用属于 P1.4，避免提前改变时间边界用例。
