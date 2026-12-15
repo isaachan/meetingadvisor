@@ -59,19 +59,22 @@ class S1MainChainTests(unittest.TestCase):
         self.assertEqual(stopped, {'type': 'stopped', 'acked_sequence': 12})
         ws.close()
 
-        # 4) captions flowed through the fake STT into the session store
+        # 4) captions flowed through the fake STT into this session's context
         deadline = time.monotonic() + 15
-        status = {}
+        context_rows = []
         while time.monotonic() < deadline:
-            status = http_get_json(
-                f'http://127.0.0.1:{bed.ports["api"]}/sessions/{session_id}/status')
-            if status.get('pending_model_inputs', 0) or status.get('model_state') != 'idle':
+            context_rows = bed.advisor_db_read(
+                'SELECT body FROM context WHERE session_id=?', (session_id,))
+            if context_rows:
                 break
             time.sleep(0.2)
+        self.assertTrue(context_rows, 'no captions landed in context')
+        self.assertTrue(any('今天我们讨论预算方案' in body for (body,) in context_rows),
+                        context_rows)
+        status = http_get_json(
+            f'http://127.0.0.1:{bed.ports["api"]}/sessions/{session_id}/status')
         self.assertEqual(status.get('phase'), 'running')
         self.assertTrue(status.get('material_present'), status)
-        self.assertGreaterEqual(status.get('pending_model_inputs', 0), 1,
-                                f'no captions landed: {status}')
 
         # 5) source drained in status projection
         sources = {row['source']: row for row in status.get('sources', [])}

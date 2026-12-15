@@ -38,14 +38,25 @@ class S3SubscriptionTests(unittest.TestCase):
             ws.close()
         return session_id, token, event
 
-    def wait_reply_dm(self, open_id, min_count, timeout=30):
+    def reply_rows(self, session_id, recipient):
+        return self.bed.advisor_db_read(
+            "SELECT uuid,generation,state FROM outbox WHERE session_id=? AND kind='reply' "
+            "AND channel='im' AND recipient_id=?", (session_id, recipient))
+
+    def wait_delivery(self, session_id, recipient, *, after_generation=-1, timeout=30):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            texts = [t for t in self.bed.bus.dms_to(open_id) if '网关合成回答' in t]
-            if len(texts) >= min_count:
-                return texts
-            time.sleep(0.2)
-        return [t for t in self.bed.bus.dms_to(open_id) if '网关合成回答' in t]
+            for uuid, generation, state in sorted(
+                    (row for row in self.reply_rows(session_id, recipient)
+                     if row[2] == 'sent' and row[1] > after_generation),
+                    key=lambda row: row[1]):
+                if any(getattr(message, 'delivery_id', '') == uuid
+                       for message in self.bed.bus.dms_to(recipient)):
+                    return uuid, generation
+            time.sleep(0.1)
+        self.fail(f'no delivered reply for {recipient} after generation {after_generation}: '
+                  f'rows={self.reply_rows(session_id, recipient)}; '
+                  f'dms={self.bed.bus.dms_to(recipient)[-3:]}')
 
     def stream_more(self, session_id, token, event, start, count):
         bed = self.bed
@@ -67,9 +78,11 @@ class S3SubscriptionTests(unittest.TestCase):
                     bus.user_says(self.bed.service, s['owner_open_id'], '结束会议')
                 except Exception:
                     pass
-        wait_until(
+        self.assertTrue(wait_until(
             lambda: all(s['phase'] == 'ended' for s in self.bed.admin_sessions()),
-            timeout=20)
+            timeout=20), 'sessions did not end')
+        self.assertEqual(self.bed.advisor_db_read(
+            'SELECT COUNT(*) FROM session_claims WHERE active=1')[0][0], 0)
 
     def subscribe(self, applicant, owner, meeting_no):
         """Subscribe as ``applicant``; the request number lives in the owner's
@@ -101,20 +114,25 @@ class S3SubscriptionTests(unittest.TestCase):
         self.assertIn('444000444', approval[0])
 
         # first decision (before approval) reached only 小A
-        first_batch = self.wait_reply_dm('ou_A', 1)
-        self.assertTrue(first_batch)
-        self.assertIn('（会议号 444000444）', first_batch[-1])
-        time.sleep(1)
-        self.assertEqual([t for t in bus.dms_to('ou_B') if '网关合成回答' in t], [],
-                         '小B must not receive before approval (forward-only)')
+        first_uuid, first_generation = self.wait_delivery(session_id, 'ou_A')
+        first_message = next(message for message in bus.dms_to('ou_A')
+                             if getattr(message, 'delivery_id', '') == first_uuid)
+        self.assertIn('（会议号 444000444）', str(first_message))
+        self.assertEqual(
+            [row for row in self.reply_rows(session_id, 'ou_B')
+             if row[1] == first_generation], [],
+            '小B must not receive before approval (forward-only)')
 
         # approve -> next decision reaches both
         approved = bus.user_says(bed.service, 'ou_A', f'同意 #{request_no}')
         self.assertIn('已批准', approved)
-        a_before = len([t for t in bus.dms_to('ou_A') if '网关合成回答' in t])
         self.stream_more(session_id, token, event, 13, 9)
-        self.wait_reply_dm('ou_A', a_before + 1)
-        if not self.wait_reply_dm('ou_B', 1):
+        _a_uuid, a_generation = self.wait_delivery(
+            session_id, 'ou_A', after_generation=first_generation)
+        try:
+            b_uuid, _b_generation = self.wait_delivery(
+                session_id, 'ou_B', after_generation=first_generation)
+        except AssertionError:
             import sqlite3
             api = f'http://127.0.0.1:{bed.ports["api"]}'
             status = http_get_json(f'{api}/sessions/{session_id}/status')
@@ -136,18 +154,37 @@ class S3SubscriptionTests(unittest.TestCase):
                       f'session={session_row}; context={context_count}; '
                       f'outbox={outbox_rows}; jobs={jobs}')
 
-        b_batch = [t for t in bus.dms_to('ou_B') if '网关合成回答' in t]
-        self.assertIn('（会议号 444000444）', b_batch[-1])
+        b_message = next(message for message in bus.dms_to('ou_B')
+                         if getattr(message, 'delivery_id', '') == b_uuid)
+        self.assertIn('（会议号 444000444）', str(b_message))
 
-        # revoke -> bleeding stops immediately for 小B, 小A keeps receiving
-        b_before = len([t for t in bus.dms_to('ou_B') if '网关合成回答' in t])
-        a_before = len([t for t in bus.dms_to('ou_A') if '网关合成回答' in t])
+        # revoke -> no new 小B reply row or delivery; 小A still receives
+        b_rows_before = {row[0]: row[2] for row in self.reply_rows(session_id, 'ou_B')}
+        b_delivered_before = {getattr(message, 'delivery_id', '')
+                              for message in bus.dms_to('ou_B')
+                              if getattr(message, 'delivery_id', '') in b_rows_before}
         bus.user_says(bed.service, 'ou_A', f'撤销 #{request_no}')
         self.stream_more(session_id, token, event, 22, 9)
-        self.wait_reply_dm('ou_A', a_before + 1)
-        time.sleep(2)
-        self.assertEqual(len([t for t in bus.dms_to('ou_B') if '网关合成回答' in t]),
-                         b_before, '小B received after revoke')
+        _a_uuid, revoked_generation = self.wait_delivery(
+            session_id, 'ou_A', after_generation=a_generation)
+        b_rows_after = self.reply_rows(session_id, 'ou_B')
+        self.assertEqual(
+            [row for row in b_rows_after if row[0] not in b_rows_before], [],
+            f'小B has a new reply row after revoke: {b_rows_after}')
+        b_delivered_after = {getattr(message, 'delivery_id', '')
+                             for message in bus.dms_to('ou_B')
+                             if getattr(message, 'delivery_id', '') in {r[0] for r in b_rows_after}}
+        self.assertEqual(b_delivered_after - b_delivered_before, set(),
+                         f'小B received a reply after revoke: {b_delivered_after}')
+        for uuid, state in b_rows_before.items():
+            if state in ('pending', 'sending'):
+                current = next((row[2] for row in b_rows_after if row[0] == uuid), None)
+                self.assertEqual(current, 'cancelled',
+                                 f'小B pending reply was not cancelled: {uuid}={current}')
+        self.assertEqual(
+            [row for row in b_rows_after
+             if row[1] >= revoked_generation and row[2] in ('pending', 'sending')], [],
+            f'小B still has unresolved post-revoke work: {b_rows_after}')
         # owner-revoked is terminal for the old row; a new request is allowed
         _reply_b, next_no = self.subscribe('ou_B', 'ou_A', '444000444')
         self.assertGreater(next_no, request_no)
@@ -197,7 +234,9 @@ class S3SubscriptionTests(unittest.TestCase):
         bed, bus = self.bed, self.bed.bus
         self.open_and_stream('666000666', frames=0, owner='ou_D')
         bus.user_says(bed.service, 'ou_D', '结束会议')
-        time.sleep(1.5)
+        self.assertTrue(wait_until(
+            lambda: all(s['phase'] == 'ended' for s in bed.admin_sessions()),
+            timeout=20), 'session did not end')
         reply = bus.user_says(bed.service, 'ou_B', '我想收到会议 666000666 的信息')
         self.assertIn('未找到该会议或申请', reply)
 

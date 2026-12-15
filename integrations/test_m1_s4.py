@@ -8,7 +8,7 @@ import time
 import unittest
 from urllib import request
 
-from test_bed import TestBed, http_get_json
+from test_bed import TestBed, http_get_json, wait_until
 
 OPENER = request.build_opener(request.ProxyHandler({}))
 
@@ -28,6 +28,12 @@ class ReliabilityTests(unittest.TestCase):
         _, reply = bus.join_says(bed.service, owner, f'上线 {meeting_no}')
         self.assertIn('已上线', reply)
         return bed.recorder_args(owner, meeting_no)
+
+    def task_state(self, task_id):
+        with self.bed.service.store.lock:
+            row = self.bed.service.store.db.execute(
+                "SELECT state FROM tasks WHERE task_id=?", (task_id,)).fetchone()
+        return row[0] if row else None
 
     def test_recorder_disconnect_reconnect_retransmit(self):
         bed = self.bed
@@ -68,21 +74,23 @@ class ReliabilityTests(unittest.TestCase):
 
         ws = bed.ingest_connect(session_id, token)
         bed.ingest_start(ws, session_id, token, event=event)
-        for seq in range(1, 6):
+        for seq in range(1, 11):
             bed.ingest_frame(ws, seq)
-        bed.drain_acks(ws, 5, timeout=10)
+        self.assertGreaterEqual(bed.drain_acks(ws, 10, timeout=10), 10)
         ws.close()
-        time.sleep(0.3)
+        self.assertTrue(wait_until(lambda: bed.advisor_db_read(
+            "SELECT acked_sequence FROM sources WHERE session_id=? AND source='loopback'",
+            (session_id,))[0][0] >= 10, timeout=5), 'ack was not persisted before restart')
 
         bed.restart_advisor()
 
         # recorder resumes against the new ingest port; the recovered
         # supervisor keeps consuming and a reply still reaches 小A
         ws2 = bed.ingest_connect(session_id, token)
-        bed.ingest_start(ws2, session_id, token, event=event, resume=True, first_sequence=6)
-        for seq in range(6, 15):
+        bed.ingest_start(ws2, session_id, token, event=event, resume=True, first_sequence=11)
+        for seq in range(11, 21):
             bed.ingest_frame(ws2, seq)
-        bed.drain_acks(ws2, 14, timeout=10)
+        self.assertGreaterEqual(bed.drain_acks(ws2, 20, timeout=10), 20)
         ws2.close()
 
         deadline = time.monotonic() + 30
@@ -140,13 +148,19 @@ class ReliabilityTests(unittest.TestCase):
 
     def test_duplicate_events_deduped(self):
         bed, bus = self.bed, self.bed.bus
-        # duplicate IM message_id: exactly one reply
         replies_before = len(bus.replies)
         bed.service.handle_message('ou_A', '状态', 'om-dup-event')
-        time.sleep(0.5)
+        self.assertTrue(wait_until(
+            lambda: self.task_state('om-dup-event') == 'done', timeout=10),
+            'first event was not processed')
+        first = len(bus.replies)
+        self.assertGreaterEqual(first, replies_before + 1)
         bed.service.handle_message('ou_A', '状态', 'om-dup-event')
-        time.sleep(0.5)
-        self.assertEqual(len(bus.replies) - replies_before, 1)
+        self.assertEqual(len(bus.replies), first)
+        with bed.service.store.lock:
+            rows = bed.service.store.db.execute(
+                "SELECT COUNT(*) FROM tasks WHERE task_id='om-dup-event'").fetchone()[0]
+        self.assertEqual(rows, 1)
 
 
 if __name__ == '__main__':

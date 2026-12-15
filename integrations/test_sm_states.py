@@ -36,8 +36,11 @@ class StateMatrixTests(unittest.TestCase):
                 bus.user_says(bed.service, user, f'结束会议 {meeting}')
             except Exception:
                 pass
-        wait_until(lambda: all(
-            s['phase'] != 'running' for s in self.bed.admin_sessions()), timeout=10)
+        self.assertTrue(wait_until(
+            lambda: all(s['phase'] == 'ended' for s in self.bed.admin_sessions()),
+            timeout=20), 'sessions did not end')
+        self.assertEqual(bed.advisor_db_read(
+            'SELECT COUNT(*) FROM session_claims WHERE active=1')[0][0], 0)
 
     def track(self, user, meeting):
         self.users.append((user, meeting))
@@ -144,7 +147,7 @@ class StateMatrixTests(unittest.TestCase):
         self.assertNotIn('sent', states)  # never faked
         # restart polling: backlog was cancelled, nothing stale is delivered
         bed.service.start_polling()
-        time.sleep(1.0)
+        bed.service.poll_once()
         states2 = {r[0] for r in bed.advisor_db_read(
             "SELECT state FROM outbox WHERE session_id=? AND channel='im'",
             (session_id,))}

@@ -514,3 +514,17 @@ P0.1 基线里 advisor 冷启动偶发 40s 不健康，实测得到两个叠加�
 - 保持默认：`test_sm_states`（drain deadline 边界）、`test_session_modes`（3s drain 边界）、`test_m1_s5_latency`（延迟测量）、`test_smoke`（黄金链路默认 profile）、`test_bed_up`、`test_credentials_manage`、`test_gui_version_gate`。
 - 报告：`bed_ready` 事件记录 `fast`、`advisor_poll_interval`、`bot_poll_interval`；runner 汇总新增 `bed_profiles: fast=N default=M`。
 - 实测：full 51 项全绿，181.66s（fast=12/default=11），对比 P1.2 的 188.45s；`bed_ready` 13.29s，`health_wait` 11.24s。收益有限符合预期——主要耗时仍在 `drain_acks` 与真实业务等待，交由 P1.1。
+
+## 17. P1.1 等待语义治理（2026-12-16）
+
+按 §4.5 逐文件处理，目标不是“把 timeout 改短”，而是用本次会话的可验证终态替代固定睡眠：
+
+| 文件 | 改动 |
+|---|---|
+| `test_m1_s1` | 字幕断言从瞬时 `pending_model_inputs >= 1` 改为等待本次 session 的 `context` 行，并校验包含 fake STT 文本。 |
+| `test_m2_s3` | 审批前/撤销后不再 `sleep(1/2)`：按 `session_id + recipient` 等待 outbox 行 `sent`，用 `outbox.uuid`（即 `delivery_id`）关联 DM；审批前断言该 generation 无 B 行；撤销后断言无新 B 行、无新 B 投递、原 pending 行已 `cancelled`、无未终态行；teardown 校验所有 session `ended` 且 `session_claims.active=0`。 |
+| `test_sm_states` | teardown 从“非 running”改为等待全部 `ended` 并校验 claim 释放；死 Bot 重启后改为显式 `poll_once()`，不再 `sleep(1)` 证明不补发。 |
+| `test_m1_s4` | 重启前等待 `sources.acked_sequence >= 10` 的持久化 ack，并把首段增至 10 帧以真实触发 ACK 窗口；重复事件等待首任务 `done` 后直接断言任务数仍为 1、回复数不增，去掉两次 `sleep(0.5)`。 |
+| 保留 | `test_m1_s4` 断线后 0.5s：当前没有公开的“连接已释放”完成信号，保留有界窗口；`test_m1_s5_latency` 的测量循环与各 helper 的有界轮询不改为固定耗时。 |
+
+实测：full 51 项全绿，175.20s（另一次 159.58s）；`drain_acks` 从 89.3s 降到 69.7s，`m2_s3` 负向断言在连续 3 次单跑中通过。未使用 `wait_until(没有消息)` 这类空集合立即通过的写法。
