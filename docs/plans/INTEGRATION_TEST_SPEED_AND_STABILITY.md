@@ -553,3 +553,11 @@ P0.1 基线里 advisor 冷启动偶发 40s 不健康，实测得到两个叠加�
 | 未达成项 | 本轮未取得“连续 5 次全绿”：一次 `test_sm_states` 在 20s 内未收到上线回复（单跑 3/3 绿，已把 join 等待提到 40s），一次 `test_m1_s2` 出现重复决策回复（单跑 7/8 绿，与 ready 协议无关）。两者均非启动/端口失败，留作后续 flaky 治理证据。 |
 
 旧 `free_ports()` 过渡方案已从 TestBed 移除；`test_log_platform_live.py` 的真二进制端口分配不在本项范围。
+
+
+## 19. 决策落地（2026-12-16）
+
+- **D1 = B（分层门禁）**：`AGENTS.md` 改为 commit 前对应模块 ruff/pyright/单测 + `bash scripts/test-smoke.sh`；full integration 在 push/PR/发版前运行。CI 新增独立 smoke job，full 仍在 push/PR 的既有矩阵运行。nightly 按 D4 暂不启用；live 仍按手动/发版执行。
+- **D2 = 推荐方案**：负向断言读取持久化事实（advisor SQLite 的 generation / outbox / claims 终态，经 TestBed 只读查询），不新增测试专用 HTTP 端点。这确实需要直接读 DB，但不改变生产接口。
+- **D3 = 长期测试接口**：`--ready-file` 保留为长期集成测试接口，不按临时兼容层处理。稳定字段为 `service`、`pid`、`host`、`port`；advisor 额外提供 `api` / `ingest` 对象。只做向后兼容的 additive 扩展，不写 token；TestBed 继续校验 pid 以防止读到旧文件。
+- **D4 = 暂不启用 nightly**：不新增 `schedule` 触发或夜间机器要求；何时补 nightly 另行决定。

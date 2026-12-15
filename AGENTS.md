@@ -9,7 +9,8 @@
 - 当用户说“加个TODO”时，仅将指定的待办事项添加到 `TODO.md` 文件中，不得在当前轮次中实现该TODO;
 - 凡涉及代码变更，必须先划分任务；每完成一个任务，必须 commit 一次;
   - 例外：在 `studies` 下添加研究目的的代码时，不需要运行全量测试；
-- 每次修改且测试通过后，需检查是否有重构的必要；每次 commit 前必须运行所有测试（包括 integration）;
+- 每次修改且测试通过后，需检查是否有重构的必要；
+- 每次 commit 前：对应模块 ruff/pyright/单测 + `bash scripts/test-smoke.sh`（smoke 本机目标 <20s）；push/PR/发版前运行完整 full integration；nightly 机器暂不启用；
 - 例外：若 commit 仅包含文档修改（不涉及代码），则无需运行测试;
 
 ## Prod 和官网环境只读约束
