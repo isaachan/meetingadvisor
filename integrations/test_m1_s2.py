@@ -55,15 +55,20 @@ class S2DecisionTests(unittest.TestCase):
         deadline = time.monotonic() + 30
         replies = []
         while time.monotonic() < deadline:
-            replies = [text for text in bus.dms_to('ou_A') if '网关合成回答' in text]
+            replies = [message for message in bus.dms_to('ou_A')
+                       if '网关合成回答' in message]
             if replies:
                 break
             time.sleep(0.2)
         self.assertTrue(replies, f'no reply dm; dms={bus.dms_to("ou_A")[-3:]}')
 
-        # decision idempotency at the outbox level: exactly one delivered reply
+        # decision idempotency at the outbox level: no answer is delivered
+        # twice. Later captions may legitimately produce another answer (with a
+        # different delivery id), so the check is per-delivery, not per-text.
         time.sleep(2)
-        self.assertEqual(len([t for t in bus.dms_to('ou_A') if '网关合成回答' in t]), 1,
+        deliveries = [message.delivery_id for message in bus.dms_to('ou_A')
+                      if '网关合成回答' in message]
+        self.assertEqual(len(deliveries), len(set(deliveries)),
                          f'duplicated reply: {bus.dms_to("ou_A")}')
 
         # 结束会议 -> draining -> (pending cleared by bot) -> ended
@@ -86,13 +91,13 @@ class S2DecisionTests(unittest.TestCase):
 
     def test_status_command_lists_the_session(self):
         bed, bus = self.bed, self.bed.bus
-        bed.authorize('ou_A')
-        _, reply = bus.join_says(bed.service, 'ou_A', '上线 555000111')
+        bed.authorize('ou_B')
+        _, reply = bus.join_says(bed.service, 'ou_B', '上线 555000111')
         self.assertIn('已上线', reply)
-        reply = bus.user_says(bed.service, 'ou_A', '状态')
+        reply = bus.user_says(bed.service, 'ou_B', '状态')
         self.assertIn('会议 555000111', reply)
         self.assertIn('等待客户端连接', reply)
-        bus.user_says(bed.service, 'ou_A', '结束会议')
+        bus.user_says(bed.service, 'ou_B', '结束会议')
 
 
 if __name__ == '__main__':
