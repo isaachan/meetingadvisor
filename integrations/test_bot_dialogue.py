@@ -58,7 +58,7 @@ class BotDialogueIntegrationTests(unittest.TestCase):
         self.thread.start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
-        self.bed = TestBed().start()
+        self.bed = TestBed(fast=True).start()
         self.addCleanup(self.bed.stop)
         self.bed.service.stop_polling()
         self.bed.service.store.close()

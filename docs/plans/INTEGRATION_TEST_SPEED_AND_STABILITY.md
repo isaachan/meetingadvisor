@@ -506,3 +506,11 @@ P0.1 基线里 advisor 冷启动偶发 40s 不健康，实测得到两个叠加�
 - CLI 构造拆为 `build_parser()` / `build_settings(args)`，校验在打开数据库前完成；`main()` 仅负责把 `ValueError` 转成 `parser.error`。
 - 新增 `advisor/tests/test_cli.py`：默认值、显式 `0.05`、非正/非有限拒绝、既有预算校验仍在。共 4 项，advisor 单测 414 项通过。
 - `docs/DEPLOYMENT.md` 记录新参数；TestBed 尚未传 `--poll-interval`，按用例启用属于 P1.4，避免提前改变时间边界用例。
+
+## 16. P1.4 按用例 fast profile（2026-12-15）
+
+- `TestBed(fast=True)` 只改两个工程轮询：advisor `--poll-interval 0.05`、fake BotService poll `0.05`；默认床仍为 `0.5` / `0.1`。其余预算（drain deadline、reply validity、approval TTL、NSDP nag）不变。
+- 已启用：`test_m1_s1`、`test_m1_s2`、`test_m2_s3`、`test_m1_s4`、`test_bot_dialogue`、`test_rich_text`、`test_m1_s6_nsdp`（共 12 个 bed）。
+- 保持默认：`test_sm_states`（drain deadline 边界）、`test_session_modes`（3s drain 边界）、`test_m1_s5_latency`（延迟测量）、`test_smoke`（黄金链路默认 profile）、`test_bed_up`、`test_credentials_manage`、`test_gui_version_gate`。
+- 报告：`bed_ready` 事件记录 `fast`、`advisor_poll_interval`、`bot_poll_interval`；runner 汇总新增 `bed_profiles: fast=N default=M`。
+- 实测：full 51 项全绿，181.66s（fast=12/default=11），对比 P1.2 的 188.45s；`bed_ready` 13.29s，`health_wait` 11.24s。收益有限符合预期——主要耗时仍在 `drain_acks` 与真实业务等待，交由 P1.1。

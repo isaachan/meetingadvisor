@@ -366,7 +366,7 @@ class TestBed:
     """
 
     def __init__(self, *, nsdp='stub', auto_personal_tokens=True,
-                 extra_advisor_args=()):
+                 extra_advisor_args=(), fast=False):
         self.bed_id = _next_bed_id()
         self.tmp = tempfile.mkdtemp(prefix='m1-bed-')
         self.processes = []
@@ -377,9 +377,14 @@ class TestBed:
         self.nsdp_mode = nsdp
         self.auto_personal_tokens = auto_personal_tokens
         self.extra_advisor_args = list(extra_advisor_args)
+        self.fast = fast
         self._stopped = False
         self._attempt = 1
         self.cleanup_errors = []
+
+    @property
+    def bot_poll_interval(self):
+        return 0.05 if self.fast else 0.1
 
     def _advisor_args(self):
         args = ['--model', 'remote', '--remote-backend', 'fake',
@@ -388,6 +393,8 @@ class TestBed:
             args += ['--nsdp', 'stub', '--nsdp-nag-s', '2']
         else:
             args += ['--nsdp', self.nsdp_mode]
+        if self.fast:
+            args += ['--poll-interval', '0.05']
         return args + self.extra_advisor_args
 
     def _component(self, name):
@@ -475,9 +482,13 @@ class TestBed:
         from bot_model_fixture import ScenarioModel
         self.bus = FakeImBus()
         self.service = BotService(AdvisorClient(f'http://127.0.0.1:{api_port}'),
-                                  self.bus, poll_interval=0.1, model=ScenarioModel())
+                                  self.bus, poll_interval=self.bot_poll_interval,
+                                  model=ScenarioModel())
         self.service.start_polling()
-        _trace('bed_ready', bed_id=self.bed_id, elapsed=time.monotonic() - start)
+        _trace('bed_ready', bed_id=self.bed_id, elapsed=time.monotonic() - start,
+               fast=self.fast,
+               advisor_poll_interval=0.05 if self.fast else 0.5,
+               bot_poll_interval=self.bot_poll_interval)
         return self
 
     def _spawn(self, command, env, name):
@@ -608,10 +619,11 @@ class TestBed:
         self.service.stop_polling(timeout=5)
         from bot_model_fixture import ScenarioModel
         self.service = BotService(AdvisorClient(f'http://127.0.0.1:{api_port}'),
-                                  self.bus, poll_interval=0.1, model=ScenarioModel())
+                                  self.bus, poll_interval=self.bot_poll_interval,
+                                  model=ScenarioModel())
         self.service.start_polling()
         _trace('advisor_restart_ready', bed_id=self.bed_id,
-               elapsed=time.monotonic() - restart_start)
+               elapsed=time.monotonic() - restart_start, fast=self.fast)
 
     # conveniences for tests --------------------------------------------------
 

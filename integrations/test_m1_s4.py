@@ -16,7 +16,7 @@ OPENER = request.build_opener(request.ProxyHandler({}))
 class ReliabilityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.bed = TestBed().start()
+        cls.bed = TestBed(fast=True).start()
 
     @classmethod
     def tearDownClass(cls):
@@ -126,7 +126,8 @@ class ReliabilityTests(unittest.TestCase):
         from bot_model_fixture import ScenarioModel
         bus.dms.clear()
         bed.service = BotService(AdvisorClient(
-            f'http://127.0.0.1:{bed.ports["api"]}'), bus, poll_interval=0.1, model=ScenarioModel())
+            f'http://127.0.0.1:{bed.ports["api"]}'), bus,
+            poll_interval=bed.bot_poll_interval, model=ScenarioModel())
         bed.service.start_polling()
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:

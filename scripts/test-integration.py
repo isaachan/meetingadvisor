@@ -424,6 +424,7 @@ def _summarize(files, wall):
               'cleanup_failures': 0}
     tests = []
     bed_ready = []
+    bed_profiles = {'default': 0, 'fast': 0}
     bed_events_by_kind = {}
     for report in files:
         if report.get('not_run'):
@@ -451,12 +452,14 @@ def _summarize(files, wall):
             bucket['seconds'] += event.get('elapsed') or 0.0
             if kind == 'bed_ready':
                 bed_ready.append(event.get('elapsed') or 0.0)
+                bed_profiles['fast' if event.get('fast') else 'default'] += 1
     tests.sort(key=lambda item: item['case_seconds'] or 0, reverse=True)
     return {
         'wall_seconds': wall,
         'counts': totals,
         'slowest_tests': tests[:10],
         'bed_ready_seconds': bed_ready,
+        'bed_profiles': bed_profiles,
         'bed_events': bed_events_by_kind,
     }
 
@@ -479,6 +482,10 @@ def _print_summary(run_id, suite, report_dir, summary, files):
     if bed_ready:
         print(f'bed_ready: count={len(bed_ready)} '
               f'total={sum(bed_ready):.2f}s max={max(bed_ready):.2f}s')
+        profiles = summary['bed_profiles']
+        if profiles['fast']:
+            print(f'bed_profiles: fast={profiles["fast"]} '
+                  f'default={profiles["default"]}')
     waits = summary['bed_events'].get('wait')
     if waits:
         print(f'wait_until: calls={waits["count"]} total={waits["seconds"]:.2f}s')

@@ -18,7 +18,7 @@ OPENER = request.build_opener(request.ProxyHandler({}))
 class S1MainChainTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.bed = TestBed().start()
+        cls.bed = TestBed(fast=True).start()
 
     @classmethod
     def tearDownClass(cls):

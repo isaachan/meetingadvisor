@@ -12,7 +12,7 @@ from test_bed import TestBed
 class RichTextReplyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.bed = TestBed(extra_advisor_args=('--decision-output', 'decision-v2')).start()
+        cls.bed = TestBed(fast=True, extra_advisor_args=('--decision-output', 'decision-v2')).start()
 
     @classmethod
     def tearDownClass(cls):

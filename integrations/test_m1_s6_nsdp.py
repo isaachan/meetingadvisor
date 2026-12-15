@@ -6,7 +6,7 @@ from test_bed import TestBed, http_get_json
 
 class JoinCredentialTests(unittest.TestCase):
     def setUp(self):
-        self.bed = TestBed(nsdp='stub', auto_personal_tokens=False).start()
+        self.bed = TestBed(fast=True, nsdp='stub', auto_personal_tokens=False).start()
         self.addCleanup(self.bed.stop)
 
     def join(self):
