@@ -473,3 +473,29 @@ P0.1 基线里 advisor 冷启动偶发 40s 不健康，实测得到两个叠加�
 | 注入 ingest 端口占用 | 0.85s 抛 `StartupError`，含 `address already in use` 与 advisor 栈，artifact 保存，无孤儿 |
 | 同一 bed 连续 `stop()` 两次 | 第二次 no-op，`cleanup_errors=[]` |
 | full 连续两次 | 50 项全绿，192.52s / 192.86s，`health_wait` 约 10–11s，无 40s 重试 |
+
+## 14. P1.2 黄金链路 smoke（2026-12-15）
+
+### 14.1 产物
+
+- `integrations/test_smoke.py`：单 class、单线性方法、单 bed，覆盖 §4.2 的七步：
+  1. 未授权提示 → fake OAuth → 校验 NSDP/Jira token 已保存；
+  2. 上线成功，按 owner / meeting_no / 唯一 session_id 校验；
+  3. 同一 device token 经 `gui_sessions()` 发现本次会话及 recorder args；
+  4. WS `started`、≥10 ack、`stream_end`/`stopped`，本次 session 的 `context` 含 fake STT 字幕；
+  5. 按本次 session + recipient + `outbox.uuid`（即 `delivery_id`）等待 IM 投递 `sent`，并核对 DM 内容与会议号；
+  6. `render(status_card).content["schema"] == "2.0"`，用卡片生成的 end 按钮 `value` 调 `handle_card`；
+  7. 等待 `session.ended` 回执、目标 row `phase=ended` 且 `drain_forced_reason is None`，再用同一 device token 确认 GUI 已清空。
+- `scripts/test-smoke.sh`：解释器选择与 `--suite smoke --workers 1` 转发。
+- `TestBed.gui_sessions(device_token)`：拆出 GUI 查询；`recorder_args()` 复用并支持传入已有 token。
+
+### 14.2 验收实测
+
+| 场景 | 结果 |
+|---|---|
+| smoke 连续 5 次 | 14 项全绿，整套 7.2–8.3s；黄金链路 2.18–2.68s；远低于 20s 目标 |
+| full（含 smoke） | 51 项全绿，188.45s，无 40s 重试 |
+| 收集契约 | smoke 14 ⊂ full 51；full ∩ live = ∅；full ∪ live = 53 |
+| 稳定性 | 新 bed、无历史授权污染；WS 用上下文管理；按钮走真实 renderer + `handle_card` |
+
+订阅 fan-out、撤销、重启/断线恢复仍只在 full；门禁（§4.8）与 CI 触发规则本轮未改，待 D1 决策。

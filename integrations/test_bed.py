@@ -667,21 +667,24 @@ class TestBed:
             time.sleep(0.1)
         raise AssertionError('gui device login poll timed out')
 
-    def recorder_args(self, owner, meeting_no):
+    def gui_sessions(self, device_token):
+        """Snapshot ``/gui/sessions`` for a device-flow token."""
+        opener = request.build_opener(request.ProxyHandler({}))
+        req = request.Request(f'http://127.0.0.1:{self.ports["api"]}/gui/sessions',
+                              method='GET',
+                              headers={'Authorization': f'Bearer {device_token}'})
+        with opener.open(req, timeout=10) as response:
+            return json.loads(response.read())['sessions']
+
+    def recorder_args(self, owner, meeting_no, *, device_token=None):
         """Fetch a live session's recorder args the way the GUI client does
         (device login -> /gui/sessions -> recorder_command_args). Returns
         ``(session_id, stream_token, event)``. The bot no longer forwards these
         args in its DM; this mirrors the real capture client's discovery path."""
-        device_token = self.gui_device_token(owner)
-        opener = request.build_opener(request.ProxyHandler({}))
+        device_token = device_token or self.gui_device_token(owner)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
-            req = request.Request(f'http://127.0.0.1:{self.ports["api"]}/gui/sessions',
-                                  method='GET',
-                                  headers={'Authorization': f'Bearer {device_token}'})
-            with opener.open(req, timeout=10) as response:
-                snapshot = json.loads(response.read())
-            for item in snapshot['sessions']:
+            for item in self.gui_sessions(device_token):
                 if item['meeting_no'] == meeting_no and item.get('recorder_command_args'):
                     args = item['recorder_command_args']
                     return args['session'], args['token'], args['event']
