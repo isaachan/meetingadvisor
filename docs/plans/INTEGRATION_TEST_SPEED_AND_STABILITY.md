@@ -635,3 +635,12 @@ P0.1 基线里 advisor 冷启动偶发 40s 不健康，实测得到两个叠加�
 
 - T71 仍需在 push/PR 的 Python 3.11/3.14 CI 上验证脚本、依赖与 artifact 上传；本地未执行 GitHub Actions。
 - live suite 未纳入本次并行/稳定性样本。
+
+
+## 23. P3.2 CI 首跑失败与修复（2026-12-16）
+
+- 现象：push 后 `integration (3.11)` 与 `integration (3.14)` 均失败；日志显示各测试文件实际 `Ran ... OK`，但子进程写 JSON 时 `FileNotFoundError: test-results/integration/00-test_bot_dialogue.json`，父 runner 汇总 `collected=0`，全部文件 `FAIL(1)`。
+- 根因：CI 使用相对 `--report-dir test-results/integration`；父 runner 从仓库根创建目录，但每个测试文件子进程以 `integrations/` 为 cwd，相对路径被解析成 `integrations/test-results/integration`，目录不存在。
+- 修复：`_run_suite()` 在创建目录前把 `report_dir` `resolve()` 为绝对路径；子进程的 JSON、trace、artifact 路径因此都绝对化。
+- 本地复验：CI 同款相对路径 `--suite smoke` 14 项通过 11.50s；`--suite full` 58 项通过 49.06s，`collected=58`。
+- 后续：push 后复跑 3.11/3.14 CI，确认 artifact 可下载；该缺陷说明 CI 命令必须与本地验证使用同一相对路径形态。

@@ -563,7 +563,7 @@ def _print_summary(run_id, suite, report_dir, summary, files):
 def _run_suite(args):
     run_id = (time.strftime('%Y%m%d-%H%M%S') + '-' + (_git('rev-parse', '--short', 'HEAD') or 'nogit')
               + '-' + uuid.uuid4().hex[:6])
-    report_dir = Path(args.report_dir) if args.report_dir else REPORT_ROOT / run_id
+    report_dir = (Path(args.report_dir) if args.report_dir else REPORT_ROOT / run_id).resolve()
     report_dir.mkdir(parents=True, exist_ok=True)
     files = _suite_files(args.suite)
     if not files:
