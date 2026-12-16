@@ -844,6 +844,79 @@ class BotServiceTests(unittest.TestCase):
         self.assertTrue(any(text.startswith("订阅结果") for text in sent), sent)
         self.assertTrue(any(text.startswith("会参谋已停止") for text in sent), sent)
 
+    def test_end_notification_during_join_replans_and_enqueues_once(self):
+        self.model.intent = Intent("join", meeting_ref="244000333")
+        original_plan = self.model.plan
+
+        def plan(*args, **kwargs):
+            intent = original_plan(*args, **kwargs)
+            if len(self.model.calls) == 1:
+                self.bot._deliver_notification({
+                    "uuid": "ended-before-join", "recipient": "ou_A",
+                    "kind": "session.ended", "payload": json.dumps({
+                        "title": "上一场会议", "meeting_no": "244000222"}),
+                })
+            return intent
+
+        self.model.plan = plan
+        self.bot.handle_message("ou_A", "上线 244000333", "next-join")
+        self.bot.process_once()
+        self.assertEqual(len(self.model.calls), 2)
+        self.assertIn("会参谋已停止", str(self.model.calls[1][1]))
+        self.assertEqual(len(self.advisor.calls), 1)
+        self.assertEqual(self.advisor.calls[0][3]["meeting_no"], "244000333")
+        self.assertEqual(self.store.db.execute(
+            "SELECT state FROM tasks WHERE task_id='next-join'").fetchone()[0], "done")
+        self.assertEqual(self.transport.replies, [])  # join has no transient ack
+        self.assertEqual([r[0] for r in self.store.db.execute(
+            "SELECT user_text FROM turns WHERE user_text='上线 244000333'")],
+            ["上线 244000333"])
+
+    def test_context_retry_uses_new_snapshot_instead_of_old_target(self):
+        scope = self.bot.scope("ou_A")
+        old = {"id": "old", "allowed": ["join"],
+               "arguments": {"meeting_no": "123456789"}}
+        new = {"id": "new", "allowed": ["join"],
+               "arguments": {"meeting_no": "244000333"}}
+        self.bot.handle_message("ou_A", "加入列表中的会议", "refresh-join")
+        self.store.set_snapshot(scope, 0, {"items": [old]})
+        seen = []
+
+        def plan(text, history, snapshot, **kwargs):
+            target = snapshot["items"][0]["id"]
+            seen.append(target)
+            if len(seen) == 1:
+                self.store.observe_event(scope, "updated", "会议列表已更新")
+                self.store.set_snapshot(scope, 1, {"items": [new]})
+            return Intent("join", target_id=target)
+
+        self.model.plan = plan
+        self.bot.process_once()
+        self.assertEqual(seen, ["old", "new"])
+        self.assertEqual(len(self.advisor.calls), 1)
+        self.assertEqual(self.advisor.calls[0][3]["meeting_no"], "244000333")
+        self.assertEqual(self.store.context(scope)[1]["items"][0]["id"], "new")
+
+    def test_repeated_context_conflicts_reply_without_executing_or_blocking_scope(self):
+        scope = self.bot.scope("ou_A")
+        calls = []
+
+        def plan(*args, **kwargs):
+            calls.append(1)
+            self.store.observe_event(scope, f"update-{len(calls)}", "会议状态更新")
+            return Intent("join", meeting_ref="244000333")
+
+        self.model.plan = plan
+        self.bot.handle_message("ou_A", "上线 244000333", "unstable-join")
+        self.bot.process_once()
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(self.advisor.calls, [])
+        self.assertIn("状态持续变化", str(self.transport.replies[-1][1]))
+        self.assertEqual(self.store.db.execute(
+            "SELECT state,error FROM tasks WHERE task_id='unstable-join'").fetchone()[:],
+            ("done", "context_changed"))
+        self.assertIn("当前状态", str(self.say("状态")))
+
     def test_click_invalidates_model_inflight_result(self):
         message = self.say()
         button = message.view["items"][0]["actions"][0]
@@ -866,6 +939,24 @@ class BotServiceTests(unittest.TestCase):
         self.assertFalse(self.advisor.calls)
         self.bot.process_once()
         self.assertEqual(self.advisor.calls[0][3]["instance_key"], "occurrence-0")
+
+    def test_menu_supersedes_inflight_text_without_retrying_it(self):
+        calls = []
+
+        def plan(*args, **kwargs):
+            calls.append(1)
+            self.bot.handle_menu("ou_A", "status", "new-menu")
+            return Intent("join", meeting_ref="244000333")
+
+        self.model.plan = plan
+        self.bot.handle_message("ou_A", "上线 244000333", "old-text")
+        self.bot.process_once()
+        self.assertEqual(calls, [1])
+        self.assertEqual(self.advisor.calls, [])
+        self.assertEqual(self.store.db.execute(
+            "SELECT state FROM tasks WHERE task_id='old-text'").fetchone()[0], "stale")
+        self.bot.process_once()
+        self.assertIn("当前状态", str(self.transport.dms[-1][1]))
 
     def test_expired_card_recovery_keeps_tenant_dialogue(self):
         self.bot.handle_message(

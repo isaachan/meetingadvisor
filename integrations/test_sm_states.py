@@ -7,6 +7,7 @@ Occurrence identity / paused transitions / STT isolation are covered by
 advisor unit suites (test_domain, test_observation, test_ingest).
 """
 import json
+import threading
 import time
 import unittest
 
@@ -109,6 +110,59 @@ class StateMatrixTests(unittest.TestCase):
         bed.ingest_frame(ws, 1)
         bed.drain_acks(ws, 1, timeout=10)
         ws.close()
+
+    def test_ended_notification_during_next_join_does_not_drop_request(self):
+        bed, bus = self.bed, self.bed.bus
+        service = bed.service
+        bed.authorize('ou_I')
+        self.track('ou_I', '244000666')
+        self.assertIn('已上线', bus.join_says(service, 'ou_I', '上线 244000666')[1])
+        scope = service.scope('ou_I')
+        ended_ready, release, observed, armed = (threading.Event() for _ in range(4))
+        original_observe = service.store.observe_event
+        original_context = service.store.context
+
+        def observe(event_scope, identifier, summary):
+            if event_scope == scope and summary == '会参谋已停止':
+                ended_ready.set()
+                if not release.wait(5):
+                    raise RuntimeError('next join did not reach context read')
+                original_observe(event_scope, identifier, summary)
+                observed.set()
+            else:
+                original_observe(event_scope, identifier, summary)
+
+        def context(event_scope):
+            result = original_context(event_scope)
+            if event_scope == scope and armed.is_set():
+                armed.clear()
+                release.set()
+                if not observed.wait(3):
+                    raise RuntimeError('ended notification did not finish')
+            return result
+
+        service.store.observe_event = observe
+        service.store.context = context
+        try:
+            bus.user_says(service, 'ou_I', '结束会议 244000666')
+            self.assertTrue(wait_until(lambda: all(
+                s['phase'] == 'ended' for s in bed.admin_sessions()), timeout=10))
+            self.assertTrue(ended_ready.wait(3))
+            self.assertEqual(bed.advisor_db_read(
+                'SELECT COUNT(*) FROM session_claims WHERE active=1')[0][0], 0)
+            self.track('ou_I', '244000777')
+            armed.set()
+            # Deliver the previous ended event just after the next join reads
+            # context. Before T72 this permanently dropped the request as stale.
+            result = bus.join_says(service, 'ou_I', '上线 244000777', timeout=5)[1]
+            self.assertIn('已上线', result)
+            self.assertEqual(bed.advisor_db_read(
+                "SELECT COUNT(*) FROM bot_operations WHERE actor='ou_I' AND action='join' "
+                "AND json_extract(arguments,'$.meeting_no')='244000777'")[0][0], 1)
+        finally:
+            release.set()
+            service.store.observe_event = original_observe
+            service.store.context = original_context
 
     def test_drain_deadline_forces_ended_with_dead_bot(self):
         bed, bus = self.bed, self.bed.bus

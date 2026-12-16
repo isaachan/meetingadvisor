@@ -70,6 +70,7 @@ ERRORS = {
 class BotService:
     MODEL_ATTEMPTS = 2
     MODEL_RETRY_DELAY = 1
+    CONTEXT_ATTEMPTS = 3
 
     def __init__(
         self,
@@ -219,8 +220,22 @@ class BotService:
                 if not onboarding.ready(configured):
                     card, new_snapshot = onboarding.home(configured), {"items": []}
                 else:
-                    card, new_snapshot = self._text(task, text, history, snapshot, revision, configured)
-                    if card is None and new_snapshot == {"stale": True}:
+                    for attempt in range(self.CONTEXT_ATTEMPTS):
+                        card, new_snapshot = self._text(
+                            task, text, history, snapshot, revision, configured)
+                        if card is not None or new_snapshot != {"stale": True}:
+                            break
+                        context = self.store.retry_context(task)
+                        if context is None:
+                            self.store.task_state(task["task_id"], "stale")
+                            return True
+                        LOG.info("Bot context changed: task=%s attempt=%d",
+                                 task["task_id"], attempt + 1)
+                        history, snapshot, revision = context
+                    else:
+                        self._finish_error(task, plain(
+                            "操作未完成", "会议状态持续变化，本次操作未执行。请查看当前状态后重试。"
+                        ), error="context_changed")
                         return True
             else:
                 card, new_snapshot = self._dispatch(
@@ -273,7 +288,6 @@ class BotService:
         intent = self._plan(task, collapse_digit_spaces(text), history, snapshot, now)
         if not self.store.finish_turn(task["scope"], revision, text,
                 json.dumps({"action": intent.action, "reply": intent.reply}, ensure_ascii=False)):
-            self.store.task_state(task["task_id"], "stale")
             return None, {"stale": True}
         return self._intent(task, intent, snapshot)
 

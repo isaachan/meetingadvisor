@@ -142,6 +142,20 @@ class DialogueStore:
                 (state, prompt_version, model, error, identifier),
             )
 
+    def retry_context(self, task):
+        """Refresh after a business event, unless a button/menu superseded text.
+
+        Check supersession and read context under one lock so a new interaction
+        cannot be mistaken for a business revision while refreshing.
+        """
+        with self.lock:
+            newer = self.db.execute(
+                "SELECT 1 FROM tasks current JOIN tasks newer ON newer.scope=current.scope "
+                "WHERE current.task_id=? AND newer.rowid>current.rowid "
+                "AND newer.kind IN ('button','menu') LIMIT 1", (task["task_id"],)
+            ).fetchone()
+            return None if newer else self.context(task["scope"])
+
     def context(self, scope):
         cutoff = self.clock() - self.context_seconds
         with self.transaction() as db:
