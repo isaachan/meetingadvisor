@@ -644,3 +644,7 @@ P0.1 基线里 advisor 冷启动偶发 40s 不健康，实测得到两个叠加�
 - 修复：`_run_suite()` 在创建目录前把 `report_dir` `resolve()` 为绝对路径；子进程的 JSON、trace、artifact 路径因此都绝对化。
 - 本地复验：CI 同款相对路径 `--suite smoke` 14 项通过 11.50s；`--suite full` 58 项通过 49.06s，`collected=58`。
 - 后续：push 后复跑 3.11/3.14 CI，确认 artifact 可下载；该缺陷说明 CI 命令必须与本地验证使用同一相对路径形态。
+
+### 23.1 CI 复验
+
+修复后 run `49736512675` 全部 job 成功；integration 3.11 full 58 项 32.49s，3.14 full 58 项 36.65s；`integration-report-3.11`、`integration-report-3.14` 与 `smoke-report` artifact 均成功上传，可下载。
