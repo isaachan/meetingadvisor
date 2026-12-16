@@ -561,3 +561,30 @@ P0.1 基线里 advisor 冷启动偶发 40s 不健康，实测得到两个叠加�
 - **D2 = 推荐方案**：负向断言读取持久化事实（advisor SQLite 的 generation / outbox / claims 终态，经 TestBed 只读查询），不新增测试专用 HTTP 端点。这确实需要直接读 DB，但不改变生产接口。
 - **D3 = 长期测试接口**：`--ready-file` 保留为长期集成测试接口，不按临时兼容层处理。稳定字段为 `service`、`pid`、`host`、`port`；advisor 额外提供 `api` / `ingest` 对象。只做向后兼容的 additive 扩展，不写 token；TestBed 继续校验 pid 以防止读到旧文件。
 - **D4 = 暂不启用 nightly**：不新增 `schedule` 触发或夜间机器要求；何时补 nightly 另行决定。
+
+
+## 20. P3.1 文件级并行（2026-12-16）
+
+### 20.1 实现
+
+- `scripts/test-integration.py` 的 `--workers` 已生效：`--workers 1` 是串行诊断入口，默认 **4**；用 `ThreadPoolExecutor` 只调度测试文件子进程，单文件内仍由 unittest 串行执行。
+- 每个文件仍保留独立进程组、独立 JSON/文本日志、独立 TestBed 临时目录、ready 文件与端口，不共享可变状态。
+- `--workers > 1` 时按文件字节数降序提交，作为最长优先的廉价近似，减少长用例在末尾形成的 tail；`--list` 与测试 id 集合不变。
+- suite deadline 到期或 Ctrl-C 时设置停止事件；未启动任务取消并记为 `not_run`，运行中的文件组按既有 SIGTERM→宽限→SIGKILL→wait 流程终止。
+- 文件进程退出后先给后代最多 5s 退出的清理宽限，再判定资源残留；避免 TestBed teardown 与 runner 回收并发时把已通过的用例误判为 cleanup failure。
+- 报告记录 `workers`、`index`、`timeout_reason`、`cleanup_ok`；输出行带文件索引与文件名，避免并发日志难以对应。
+
+### 20.2 验收实测
+
+| 配置 | 结果 |
+|---|---|
+| 清单一致性 | 串行与并行 full 均为 58 个相同 test id；无缺失/额外项，58/58 通过 |
+| workers=1 smoke | 14 项通过，9.00s |
+| workers=2 smoke | 14 项通过，7.10s |
+| workers=2 full | 58 项通过，104.19s |
+| workers=4 full | 58 项通过，51.34s / 53.86s / 51.57s |
+| workers=6 full | 58 项通过，59.03s / 64.02s；首次曾因 teardown 回收竞态误报 cleanup failure，加入退出宽限后不再复现 |
+| 故障注入 | `--timeout-file 1`：1 个文件 `TIMEOUT(file,1s)`，其余 13 项执行，退出 1，`file_timeouts=1`，无残留 |
+| 默认值选择 | 默认 4：在 18 个文件、边界/smoke 混合负载下稳定低于 1 分钟；6 workers 无稳定收益且并发峰值更高 |
+
+剩余：P3.2 CI 接入；10 次连续 full/smoke 样本与峰值资源记录尚未完成，不能据此宣称长期稳定性达标。

@@ -2,7 +2,8 @@
 
 P0.1/P0.2 scope: serial, one subprocess per test file, per-case and class
 fixture timing, TestBed trace aggregation, file/suite/case timeouts,
-process-group cleanup and failure-log retention. Parallel workers are P3.1.
+process-group cleanup and failure-log retention. Files run in parallel with
+`--workers` (default 4; use 1 for serial diagnosis).
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ import threading
 import time
 import unittest
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,6 +42,12 @@ FILE_TIMEOUTS = {'smoke': 45.0, 'full': 120.0, 'live': 300.0}
 SUITE_TIMEOUTS = {'smoke': 120.0, 'full': 300.0, 'live': 900.0}
 CASE_TIMEOUT = 60.0
 CLEANUP_GRACE = 5.0
+_PRINT_LOCK = threading.Lock()
+
+
+def _say(text):
+    with _PRINT_LOCK:
+        print(text, flush=True)
 
 
 class CaseTimeout(Exception):
@@ -330,94 +338,145 @@ def _collect_payload(path, child_json, trace_path, log_path, wall, returncode):
     return payload
 
 
-def _run_serial(files, report_dir, *, file_timeout, suite_timeout,
-                case_timeout, cleanup_grace):
-    file_reports = []
-    overall_start = time.monotonic()
-    suite_deadline = overall_start + suite_timeout
+def _run_one(index, total, path, report_dir, *, file_timeout, suite_deadline,
+             case_timeout, cleanup_grace, stop_event):
+    if stop_event.is_set():
+        return {'file': path.name, 'index': index, 'not_run': True,
+                'reason': 'interrupted'}
+    remaining = suite_deadline - time.monotonic()
+    if remaining <= 0:
+        _say(f'[{index + 1}/{total}] {path.name} skipped: suite timeout')
+        return {'file': path.name, 'index': index, 'not_run': True,
+                'reason': 'suite timeout'}
+    child_json = report_dir / f'{index:02d}-{path.stem}.json'
+    trace_path = report_dir / f'{index:02d}-{path.stem}.bed.jsonl'
+    log_path = report_dir / f'{index:02d}-{path.stem}.log'
+    env = dict(os.environ)
+    env['INTEGRATION_BED_TRACE'] = str(trace_path)
+    env['INTEGRATION_BED_ARTIFACT_DIR'] = str(report_dir / 'bed-artifacts')
+    command = [
+        sys.executable, str(Path(__file__).resolve()),
+        '--_run-file', str(path),
+        '--_json-out', str(child_json),
+        '--_verbosity', '1',
+        '--timeout-case', str(case_timeout),
+    ]
+    limit = min(file_timeout, remaining)
+    timeout_reason = 'file' if file_timeout <= remaining else 'suite'
+    _say(f'[{index + 1}/{total}] {path.name} (limit {limit:.0f}s) ...')
+    start = time.monotonic()
+    timed_out = False
     interrupted = False
-    for index, path in enumerate(files):
-        remaining = suite_deadline - time.monotonic()
-        if remaining <= 0:
-            print(f'[{index + 1}/{len(files)}] {path.name} skipped: suite timeout', flush=True)
-            file_reports.append({'file': path.name, 'not_run': True,
-                                 'reason': 'suite timeout'})
-            continue
-        child_json = report_dir / f'{index:02d}-{path.stem}.json'
-        trace_path = report_dir / f'{index:02d}-{path.stem}.bed.jsonl'
-        log_path = report_dir / f'{index:02d}-{path.stem}.log'
-        env = dict(os.environ)
-        env['INTEGRATION_BED_TRACE'] = str(trace_path)
-        env['INTEGRATION_BED_ARTIFACT_DIR'] = str(report_dir / 'bed-artifacts')
-        command = [
-            sys.executable, str(Path(__file__).resolve()),
-            '--_run-file', str(path),
-            '--_json-out', str(child_json),
-            '--_verbosity', '1',
-            '--timeout-case', str(case_timeout),
-        ]
-        limit = min(file_timeout, remaining)
-        timeout_reason = 'file' if file_timeout <= remaining else 'suite'
-        print(f'[{index + 1}/{len(files)}] {path.name} (limit {limit:.0f}s) ...', flush=True)
-        start = time.monotonic()
-        timed_out = False
-        leftovers = False
-        with open(log_path, 'w', encoding='utf-8') as log:
-            try:
-                proc = subprocess.Popen(command, cwd=str(INTEGRATIONS), env=env,
-                                        stdout=log, stderr=subprocess.STDOUT,
-                                        start_new_session=True)
-            except OSError as exc:
-                log.write(f'failed to start runner: {exc!r}\n')
-                payload = {'file': path.name, 'returncode': 127,
-                           'log': str(log_path), 'error': f'failed to start: {exc!r}'}
-                file_reports.append(payload)
-                print(f'    FAIL(127) spawn error', flush=True)
-                continue
-            pgid = proc.pid
-            try:
-                returncode = proc.wait(timeout=limit)
-            except subprocess.TimeoutExpired:
-                timed_out = True
-                clean, _forced = _terminate_proc(proc, cleanup_grace)
-                returncode = proc.returncode if proc.returncode is not None else -1
-                log.write(f'\n[runner] {timeout_reason} timeout after {limit:.1f}s; '
-                          f'group_killed={clean}\n')
-            except KeyboardInterrupt:
+    with open(log_path, 'w', encoding='utf-8') as log:
+        try:
+            proc = subprocess.Popen(command, cwd=str(INTEGRATIONS), env=env,
+                                    stdout=log, stderr=subprocess.STDOUT,
+                                    start_new_session=True)
+        except OSError as exc:
+            log.write(f'failed to start runner: {exc!r}\n')
+            payload = {'file': path.name, 'index': index, 'returncode': 127,
+                       'log': str(log_path), 'error': f'failed to start: {exc!r}'}
+            _say('    FAIL(127) spawn error')
+            return payload
+        pgid = proc.pid
+        while True:
+            if stop_event.is_set():
                 interrupted = True
                 clean, _forced = _terminate_proc(proc, cleanup_grace)
                 returncode = proc.returncode if proc.returncode is not None else -1
                 log.write(f'\n[runner] interrupted; group_killed={clean}\n')
-        wall = time.monotonic() - start
+                break
+            try:
+                returncode = proc.wait(timeout=0.2)
+                break
+            except subprocess.TimeoutExpired:
+                if time.monotonic() - start >= limit:
+                    timed_out = True
+                    clean, _forced = _terminate_proc(proc, cleanup_grace)
+                    returncode = proc.returncode if proc.returncode is not None else -1
+                    log.write(f'\n[runner] {timeout_reason} timeout after {limit:.1f}s; '
+                              f'group_killed={clean}\n')
+                    break
+    wall = time.monotonic() - start
+    if _group_alive(pgid):
+        deadline = time.monotonic() + cleanup_grace
+        while time.monotonic() < deadline and _group_alive(pgid):
+            time.sleep(0.05)
+    leftovers = _group_alive(pgid)
+    if leftovers:
+        _terminate_proc(proc, cleanup_grace)
         leftovers = _group_alive(pgid)
-        if leftovers:
-            _terminate_proc(proc, cleanup_grace)
-        payload = _collect_payload(path, child_json, trace_path, log_path, wall, returncode)
-        payload['timed_out'] = timed_out
-        payload['timeout_limit'] = limit if timed_out else None
-        payload['timeout_reason'] = timeout_reason if timed_out else None
-        payload['cleanup_ok'] = not leftovers
-        if leftovers and returncode == 0:
-            payload['returncode'] = returncode = 1
-            payload['error'] = 'leftover child processes after test file exited'
-        file_reports.append(payload)
-        if timed_out:
-            status = f'TIMEOUT({timeout_reason},{limit:.0f}s)'
-        elif interrupted:
-            status = 'INTERRUPTED'
+    payload = _collect_payload(path, child_json, trace_path, log_path, wall, returncode)
+    payload['index'] = index
+    payload['timed_out'] = timed_out
+    payload['timeout_limit'] = limit if timed_out else None
+    payload['timeout_reason'] = timeout_reason if timed_out else None
+    payload['cleanup_ok'] = not leftovers
+    if leftovers and returncode == 0:
+        payload['returncode'] = returncode = 1
+        payload['error'] = 'leftover child processes after test file exited'
+    if timed_out:
+        status = f'TIMEOUT({timeout_reason},{limit:.0f}s)'
+    elif interrupted:
+        status = 'INTERRUPTED'
+    else:
+        status = 'ok' if returncode == 0 else f'FAIL({returncode})'
+    _say(f'    [{index + 1}/{total}] {path.name} {status} '
+         f'collected={payload.get("collected", "?")} '
+         f'executed={payload.get("executed", "?")} {wall:.2f}s')
+    return payload
+
+
+def _run_files(files, report_dir, *, file_timeout, suite_timeout, case_timeout,
+               cleanup_grace, workers):
+    overall_start = time.monotonic()
+    suite_deadline = overall_start + suite_timeout
+    stop_event = threading.Event()
+    results = {}
+    interrupted = False
+    futures = {}
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for index, path in enumerate(files):
+            future = pool.submit(
+                _run_one, index, len(files), path, report_dir,
+                file_timeout=file_timeout, suite_deadline=suite_deadline,
+                case_timeout=case_timeout, cleanup_grace=cleanup_grace,
+                stop_event=stop_event)
+            futures[future] = index
+        try:
+            for future in as_completed(futures):
+                index = futures[future]
+                try:
+                    results[index] = future.result()
+                except BaseException as exc:  # noqa: BLE001 - runner must report it
+                    results[index] = {
+                        'file': files[index].name, 'index': index, 'returncode': 1,
+                        'error': f'runner crashed: {exc!r}', 'cleanup_ok': False}
+        except KeyboardInterrupt:
+            interrupted = True
+            stop_event.set()
+            for future in futures:
+                if not future.done():
+                    future.cancel()
+    for future, index in futures.items():
+        if index in results:
+            continue
+        if future.cancelled():
+            results[index] = {'file': files[index].name, 'index': index,
+                              'not_run': True,
+                              'reason': 'interrupted' if interrupted else 'not started'}
         else:
-            status = 'ok' if returncode == 0 else f'FAIL({returncode})'
-        print(f'    {status} collected={payload.get("collected", "?")} '
-              f'executed={payload.get("executed", "?")} {wall:.2f}s', flush=True)
-        if interrupted:
-            for rest in files[index + 1:]:
-                file_reports.append({'file': rest.name, 'not_run': True,
-                                     'reason': 'interrupted'})
-            break
-    return file_reports, time.monotonic() - overall_start, interrupted
+            try:
+                results[index] = future.result()
+            except BaseException as exc:  # noqa: BLE001
+                results[index] = {
+                    'file': files[index].name, 'index': index, 'returncode': 1,
+                    'error': f'runner crashed: {exc!r}', 'cleanup_ok': False}
+    ordered = [results[index] for index in range(len(files))]
+    return ordered, time.monotonic() - overall_start, interrupted
 
 
-def _summarize(files, wall):
+def _summarize(files, wall, workers):
     totals = {'collected': 0, 'executed': 0, 'passed': 0, 'failed': 0,
               'error': 0, 'skipped': 0, 'unexpected_success': 0,
               'file_timeouts': 0, 'case_timeouts': 0, 'not_run': 0,
@@ -456,6 +515,7 @@ def _summarize(files, wall):
     tests.sort(key=lambda item: item['case_seconds'] or 0, reverse=True)
     return {
         'wall_seconds': wall,
+        'workers': workers,
         'counts': totals,
         'slowest_tests': tests[:10],
         'bed_ready_seconds': bed_ready,
@@ -467,7 +527,7 @@ def _summarize(files, wall):
 def _print_summary(run_id, suite, report_dir, summary, files):
     counts = summary['counts']
     print()
-    print(f'run {run_id} suite={suite} files={len(files)} '
+    print(f'run {run_id} suite={suite} files={len(files)} workers={summary["workers"]} '
           f'wall={summary["wall_seconds"]:.2f}s')
     print(f'collected={counts["collected"]} executed={counts["executed"]} '
           f'passed={counts["passed"]} failed={counts["failed"]} '
@@ -508,15 +568,19 @@ def _run_suite(args):
     files = _suite_files(args.suite)
     if not files:
         raise SystemExit(f'no files collected for suite={args.suite}')
+    if args.workers > 1:
+        # Longest-expected first: file size is a cheap proxy and avoids a slow tail.
+        files = sorted(files, key=lambda path: path.stat().st_size, reverse=True)
     file_timeout = args.timeout_file or FILE_TIMEOUTS[args.suite]
     suite_timeout = args.timeout_suite or SUITE_TIMEOUTS[args.suite]
-    print(f'run {run_id} suite={args.suite} files={len(files)} '
+    print(f'run {run_id} suite={args.suite} files={len(files)} workers={args.workers} '
           f'file_timeout={file_timeout:.0f}s suite_timeout={suite_timeout:.0f}s '
           f'report={report_dir}')
-    file_reports, wall, interrupted = _run_serial(
+    file_reports, wall, interrupted = _run_files(
         files, report_dir, file_timeout=file_timeout, suite_timeout=suite_timeout,
-        case_timeout=args.timeout_case, cleanup_grace=args.cleanup_grace)
-    summary = _summarize(file_reports, wall)
+        case_timeout=args.timeout_case, cleanup_grace=args.cleanup_grace,
+        workers=args.workers)
+    summary = _summarize(file_reports, wall, args.workers)
     report = {
         'run_id': run_id,
         'suite': args.suite,
@@ -528,6 +592,7 @@ def _run_suite(args):
         'git_status': _git('status', '--porcelain').splitlines(),
         'timeouts': {'file': file_timeout, 'suite': suite_timeout,
                      'case': args.timeout_case, 'cleanup_grace': args.cleanup_grace},
+        'workers': args.workers,
         'interrupted': interrupted,
         'files': file_reports,
         'summary': summary,
@@ -565,8 +630,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--suite', choices=SUITES, default='full')
     parser.add_argument('--list', action='store_true', help='list collected test ids')
-    parser.add_argument('--workers', type=int, default=1,
-                        help='accepted for forward compatibility; only 1 is implemented')
+    parser.add_argument('--workers', type=int, default=4,
+                        help='parallel test-file workers (default 4; use 1 to diagnose)')
     parser.add_argument('--report-dir', default='')
     parser.add_argument('--timeout-file', type=float, default=0,
                         help='per-file hard timeout (0 = suite default)')
@@ -589,8 +654,8 @@ def main(argv=None):
     if args.run_file:
         return _run_file(Path(args.run_file), args.json_out, args._verbosity,
                          case_timeout=args.timeout_case)
-    if args.workers != 1:
-        raise SystemExit('--workers > 1 is not implemented yet (P3.1)')
+    if args.workers < 1:
+        parser.error('--workers must be >= 1')
     if args.list:
         return _list_suite(args)
     return _run_suite(args)
