@@ -627,7 +627,11 @@ P0.1 基线里 advisor 冷启动偶发 40s 不健康，实测得到两个叠加�
 
 结论：默认 4 在本机达到并行 <1min，资源峰值可接受；2 workers 更省资源但约慢一倍。6 workers 在 18 文件负载下无稳定收益，不选为默认。
 
-### 22.4 剩余
+### 22.4 Ctrl-C 中断
+
+并行 full 运行 12s 后向父 runner 发送 SIGINT：退出码 130，报告 `interrupted=true`，已完成 11 项全绿、12 个文件 `not_run`，`cleanup_failures=0`；随后检查无 `test-integration.py` 进程残留。
+
+### 22.5 剩余
 
 - T71 仍需在 push/PR 的 Python 3.11/3.14 CI 上验证脚本、依赖与 artifact 上传；本地未执行 GitHub Actions。
 - live suite 未纳入本次并行/稳定性样本。
