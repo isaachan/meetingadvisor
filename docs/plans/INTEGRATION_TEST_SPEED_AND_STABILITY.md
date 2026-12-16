@@ -588,3 +588,12 @@ P0.1 基线里 advisor 冷启动偶发 40s 不健康，实测得到两个叠加�
 | 默认值选择 | 默认 4：在 18 个文件、边界/smoke 混合负载下稳定低于 1 分钟；6 workers 无稳定收益且并发峰值更高 |
 
 剩余：P3.2 CI 接入；10 次连续 full/smoke 样本与峰值资源记录尚未完成，不能据此宣称长期稳定性达标。
+
+
+## 21. P3.2 CI 接入（2026-12-16）
+
+- integration job 的 full 步骤由 `python -m unittest discover -s integrations -v` 改为 `python scripts/test-integration.py --suite full --report-dir test-results/integration`，与本地共用同一收集清单、超时与进程清理逻辑。
+- 保留既有 Python 3.11 / 3.14 矩阵；`ruff --config advisor/pyproject.toml integrations`、scripts 单测和 prompt-studio 单测步骤不变。
+- 新增 `actions/upload-artifact@v4`，`if: always()`，按 `matrix.python-version` 命名 `integration-report-<version>`，上传 `test-results/integration/`，保留 7 天；测试失败、文件超时或 suite 超时仍会上传已写入的报告与日志。
+- 不在 CI 额外重复串行 full；串行诊断仍用同一 runner 的 `--workers 1`。
+- 本地 `ruby -e 'require "yaml"; YAML.load_file(...)'` 已通过 YAML 解析；干净 runner 安装、3.11/3.14 实际执行与 artifact 下载尚需 push/PR 验证。

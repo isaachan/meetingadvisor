@@ -115,6 +115,13 @@ jobs:
             shared/pyproject.toml
       - run: python -m pip install -e ./shared -e ./advisor -e ./bot -e ./auth -e ./stt-server -e ./llm-gateway -e './prompt-studio[dev]'
       - run: ruff check --config advisor/pyproject.toml integrations
-      - run: python -m unittest discover -s integrations -v
+      - run: python scripts/test-integration.py --suite full --report-dir test-results/integration
       - run: python -m unittest discover -s scripts -p 'test_*.py' -v
       - run: python -m unittest discover -s prompt-studio/tests -v
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integration-report-${{ matrix.python-version }}
+          path: test-results/integration/
+          if-no-files-found: warn
+          retention-days: 7
