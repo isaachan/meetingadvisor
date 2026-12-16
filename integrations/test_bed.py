@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 from urllib import request
+from uuid import NAMESPACE_URL, uuid5
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
@@ -212,12 +213,13 @@ def message_title(message):
 class FakeImBus:
     """Fake Feishu IM: drives BotService and captures every outbound message."""
 
-    def __init__(self):
+    def __init__(self, *, diagnostics=None):
         self.replies = []   # (message_id, text)
         self.dms = []       # (open_id, text)
         self.updates = []   # (message_id, text) source-card replacements
         self._counter = 0
         self._lock = threading.Lock()
+        self._diagnostics = diagnostics
 
     # ImTransport surface
     def send_reply(self, message_id, text):
@@ -235,56 +237,71 @@ class FakeImBus:
             self.updates.append((message_id, text))
         return f'om-upd-{len(self.updates)}'
 
-    def user_says(self, service, open_id, text, *, prepare=True, timeout=20):
+    def user_says(self, service, open_id, text, *, prepare=True, timeout: float = 20):
         start = time.monotonic()
         if prepare and text.startswith(('结束会议','同意','拒绝','撤销')):
             self.user_says(service,open_id,'状态',prepare=False)
         elif prepare and text.startswith('取消订阅'):
             self.user_says(service,open_id,'我的订阅',prepare=False)
         self._counter += 1
+        message_id = f'om-in-{self._counter}'
+        operation_id = str(uuid5(NAMESPACE_URL, 'bot-operation:' + message_id))
+        result_id = str(uuid5(NAMESPACE_URL, f'bot:operation:{operation_id}:{open_id}'))
         with self._lock:
             before_replies = len(self.replies)
             before_dms = len(self.dms)
-        service.handle_message(open_id, text, f'om-in-{self._counter}')
-        reply = None
+        service.handle_message(open_id, text, message_id)
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             with self._lock:
                 results = [
                     m for actor, m in self.dms[before_dms:]
                     if actor == open_id
-                    and message_title(m) in (
-                        '上线成功','操作结果','操作未完成',
-                        '开始使用会参谋','需要完成授权'
-                    )
+                    and getattr(m, 'delivery_id', '') == result_id
                 ]
-                reply = (
-                    self.replies[before_replies][1]
-                    if len(self.replies) > before_replies else None
-                )
+                replies = [m for mid, m in self.replies[before_replies:]
+                           if mid == message_id and message_title(m) != '正在处理']
             if results:
                 _trace('bus_message', elapsed=time.monotonic() - start, kind='dm',
-                       title=message_title(results[-1]))
+                       title=message_title(results[-1]), message_id=message_id, actor=open_id)
                 return results[-1]
-            if reply is not None and message_title(reply) != '正在处理':
+            if replies:
                 _trace('bus_message', elapsed=time.monotonic() - start, kind='reply',
-                       title=message_title(reply))
-                return reply
+                       title=message_title(replies[-1]), message_id=message_id, actor=open_id)
+                return replies[-1]
             time.sleep(0.02)
+        details = {}
+        try:
+            with service.store.lock:
+                row = service.store.db.execute(
+                    'SELECT state,error FROM tasks WHERE task_id=?', (message_id,)).fetchone()
+                details['task'] = dict(row) if row is not None else None
+            if self._diagnostics is not None:
+                details.update(self._diagnostics(operation_id, open_id))
+        except Exception as exc:  # noqa: BLE001 - preserve the primary timeout failure
+            details['diagnostics_error'] = type(exc).__name__
+        with self._lock:
+            details['seen_replies'] = [
+                {'message_id': mid, 'title': message_title(m)}
+                for mid, m in self.replies[before_replies:][-10:]]
+            details['seen_dms'] = [
+                {'delivery_id': getattr(m, 'delivery_id', ''), 'title': message_title(m)}
+                for actor, m in self.dms[before_dms:] if actor == open_id][-10:]
         _trace('bus_message', elapsed=time.monotonic() - start,
-               kind='timeout', title=message_title(reply) if reply is not None else '')
-        if reply is not None:
-            return reply
-        return ''
+               kind='timeout', title='', message_id=message_id, actor=open_id, **details)
+        raise AssertionError(
+            f'No terminal reply after {timeout:g}s: message_id={message_id} actor={open_id} '
+            f'operation_id={operation_id}; {json.dumps(details, ensure_ascii=False)}')
 
-    def card_says(self, service, open_id, text, title, *, timeout=20):
+    def card_says(self, service, open_id, text, title, *, timeout: float = 20):
         """Send text and return the first card whose title matches ``title``."""
         start = time.monotonic()
         self._counter += 1
+        message_id = f'om-in-{self._counter}'
         with self._lock:
             before_dms = len(self.dms)
             before_replies = len(self.replies)
-        service.handle_message(open_id, text, f'om-in-{self._counter}')
+        service.handle_message(open_id, text, message_id)
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             with self._lock:
@@ -293,8 +310,8 @@ class FakeImBus:
                     if actor == open_id and message_title(message) == title
                 ]
                 cards += [
-                    message for _, message in self.replies[before_replies:]
-                    if message_title(message) == title
+                    message for mid, message in self.replies[before_replies:]
+                    if mid == message_id and message_title(message) == title
                 ]
             if cards:
                 _trace('bus_card', elapsed=time.monotonic() - start, title=title, ok=True)
@@ -303,7 +320,7 @@ class FakeImBus:
         _trace('bus_card', elapsed=time.monotonic() - start, title=title, ok=False)
         return None
 
-    def join_says(self, service, open_id, text, *, timeout=40):
+    def join_says(self, service, open_id, text, *, timeout: float = 40):
         """Send a 上线 command; the outcome (success command / error link)
         arrives as a DM. Joining has no interim ack, so ack is empty."""
         result = self.user_says(service,open_id,text, timeout=timeout)
@@ -474,7 +491,7 @@ class TestBed:
         from bot.advisor_client import AdvisorClient
         from bot.service import BotService
         from bot_model_fixture import ScenarioModel
-        self.bus = FakeImBus()
+        self.bus = FakeImBus(diagnostics=self._control_diagnostics)
         self.service = BotService(AdvisorClient(f'http://127.0.0.1:{api_port}'),
                                   self.bus, poll_interval=self.bot_poll_interval,
                                   model=ScenarioModel())
@@ -738,6 +755,17 @@ class TestBed:
             return connection.execute(query, args).fetchall()
         finally:
             connection.close()
+
+    def _control_diagnostics(self, operation_id, actor):
+        """Capture durable control state before a failed bed is removed."""
+        operations = self.advisor_db_read(
+            'SELECT action,state FROM bot_operations WHERE operation_id=?', (operation_id,))
+        notifications = self.advisor_db_read(
+            'SELECT uuid,kind,state,error FROM bot_notifications WHERE event_id=? AND recipient=?',
+            ('operation:' + operation_id, actor))
+        return {'operations': [dict(zip(('action', 'state'), row)) for row in operations],
+                'notifications': [dict(zip(('uuid', 'kind', 'state', 'error'), row))
+                                  for row in notifications]}
 
     def ingest_connect(self, session_id, token, source='loopback'):
         """Open a raw ingest WS connection (contract client, test driven)."""

@@ -9,3 +9,10 @@
 ```bash
 python -m unittest discover -s integrations -v
 ```
+
+`FakeImBus.user_says()` 按本次入站消息 ID 匹配普通回复，并按操作通知的
+`delivery_id` 匹配最终结果；“正在处理”不视为完成，迟到的其他请求结果也不会命中。
+超时直接抛出断言，包含本次 task、operation、notification 状态与已观察到的消息标识／标题，
+同时写入可选的 `INTEGRATION_BED_TRACE`，不再返回空字符串或临时 ack。
+`test_fake_im_bus.py` 验证匹配与诊断，`test_sm_states.py` 控制结束通知与下一条上线指令
+的交错时序，防止对话 revision 变化造成请求静默丢失（T72）。

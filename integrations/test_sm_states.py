@@ -114,27 +114,28 @@ class StateMatrixTests(unittest.TestCase):
     def test_ended_notification_during_next_join_does_not_drop_request(self):
         bed, bus = self.bed, self.bed.bus
         service = bed.service
+        assert bus is not None and service is not None
         bed.authorize('ou_I')
         self.track('ou_I', '244000666')
         self.assertIn('已上线', bus.join_says(service, 'ou_I', '上线 244000666')[1])
-        scope = service.scope('ou_I')
+        target_scope = service.scope('ou_I')
         ended_ready, release, observed, armed = (threading.Event() for _ in range(4))
         original_observe = service.store.observe_event
         original_context = service.store.context
 
-        def observe(event_scope, identifier, summary):
-            if event_scope == scope and summary == '会参谋已停止':
+        def observe(scope, identifier, summary):
+            if scope == target_scope and summary == '会参谋已停止':
                 ended_ready.set()
                 if not release.wait(5):
                     raise RuntimeError('next join did not reach context read')
-                original_observe(event_scope, identifier, summary)
+                original_observe(scope, identifier, summary)
                 observed.set()
             else:
-                original_observe(event_scope, identifier, summary)
+                original_observe(scope, identifier, summary)
 
-        def context(event_scope):
-            result = original_context(event_scope)
-            if event_scope == scope and armed.is_set():
+        def context(scope):
+            result = original_context(scope)
+            if scope == target_scope and armed.is_set():
                 armed.clear()
                 release.set()
                 if not observed.wait(3):
