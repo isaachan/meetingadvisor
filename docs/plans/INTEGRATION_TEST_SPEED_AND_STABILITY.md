@@ -562,7 +562,6 @@ P0.1 基线里 advisor 冷启动偶发 40s 不健康，实测得到两个叠加�
 - **D3 = 长期测试接口**：`--ready-file` 保留为长期集成测试接口，不按临时兼容层处理。稳定字段为 `service`、`pid`、`host`、`port`；advisor 额外提供 `api` / `ingest` 对象。只做向后兼容的 additive 扩展，不写 token；TestBed 继续校验 pid 以防止读到旧文件。
 - **D4 = 暂不启用 nightly**：不新增 `schedule` 触发或夜间机器要求；何时补 nightly 另行决定。
 
-
 ## 20. P3.1 文件级并行（2026-12-16）
 
 ### 20.1 实现
@@ -597,3 +596,38 @@ P0.1 基线里 advisor 冷启动偶发 40s 不健康，实测得到两个叠加�
 - 新增 `actions/upload-artifact@v4`，`if: always()`，按 `matrix.python-version` 命名 `integration-report-<version>`，上传 `test-results/integration/`，保留 7 天；测试失败、文件超时或 suite 超时仍会上传已写入的报告与日志。
 - 不在 CI 额外重复串行 full；串行诊断仍用同一 runner 的 `--workers 1`。
 - 本地 `ruby -e 'require "yaml"; YAML.load_file(...)'` 已通过 YAML 解析；干净 runner 安装、3.11/3.14 实际执行与 artifact 下载尚需 push/PR 验证。
+
+
+## 22. 本地稳定性与资源峰值（2026-12-16）
+
+### 22.1 连续 full
+
+配置：默认 `--workers 4`，同一机器、同一 Python、默认 TestBed profile，连续 10 次；保留首次结果，不重跑覆盖失败。
+
+| 指标 | 结果 |
+|---|---|
+| 通过 | 10/10 次均为 58/58 通过，0 failed / error / skipped |
+| wall | 53.35 / 57.32 / 52.13 / 53.71 / 54.94 / 53.26 / 55.16 / 55.41 / 49.82 / 54.61s |
+| 统计 | min 49.82s，median 54.61s，max 57.32s；全部 <1min |
+| 超时/清理 | `file_timeouts=0`、`case_timeouts=0`、`cleanup_failures=0` |
+| 启动重试 | 运行日志无 retry/重试记录 |
+
+### 22.2 连续 smoke
+
+`scripts/test-integration.py --suite smoke --workers 1` 连续 10 次：14/14 通过，wall 9.86 / 8.89 / 10.72 / 9.49 / 11.23 / 11.48 / 11.27 / 11.03 / 11.02 / 11.82s；median 11.03s，max 11.82s，全部 <20s，0 超时/清理失败。
+
+### 22.3 资源峰值
+
+用 runner 进程树下所有后代 `ps` RSS 每 0.25s 采样：
+
+| workers | wall | 峰值进程数 | 峰值树 RSS |
+|---:|---:|---:|---:|
+| 2 | 102.71s | 12 | 483.1 MiB |
+| 4 | 49.84s | 21 | 827.0 MiB |
+
+结论：默认 4 在本机达到并行 <1min，资源峰值可接受；2 workers 更省资源但约慢一倍。6 workers 在 18 文件负载下无稳定收益，不选为默认。
+
+### 22.4 剩余
+
+- T71 仍需在 push/PR 的 Python 3.11/3.14 CI 上验证脚本、依赖与 artifact 上传；本地未执行 GitHub Actions。
+- live suite 未纳入本次并行/稳定性样本。
