@@ -47,6 +47,10 @@ class StorageError(Exception):
     """Safe local error; never carries payload content."""
 
 
+class RecoverableStorageError(StorageError):
+    """Transient storage failure (SQLite busy/locked) that is safe to retry."""
+
+
 def _tables(db: sqlite3.Connection) -> set[str]:
     return {row['name'] for row in db.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
@@ -118,8 +122,11 @@ class GatewayStore:
             try:
                 with self._db:
                     yield
-            except sqlite3.Error:
-                raise StorageError('gateway database write failed') from None
+            except sqlite3.OperationalError as exc:
+                raise RecoverableStorageError(
+                    'gateway database is temporarily unavailable') from exc
+            except sqlite3.Error as exc:
+                raise StorageError('gateway database write failed') from exc
 
     def _require(self, request_id: str) -> dict:
         task = self.get(request_id)
@@ -221,13 +228,20 @@ class GatewayStore:
 
     def next_queued(self) -> dict | None:
         """Pop the oldest queued task by marking it running (for worker pickup)."""
-        with self._lock, self._db:
+        with self._writing():
             row = self._db.execute(
                 'SELECT request_id FROM tasks WHERE state=\'queued\' AND cancel_requested=0 '
                 'ORDER BY created_ns LIMIT 1').fetchone()
             if row is None:
                 return None
-            return self.claim(row['request_id'])
+            request_id = row['request_id']
+            changed = self._db.execute(
+                'UPDATE tasks SET state=\'running\',started_ns=? WHERE request_id=? '
+                'AND state=\'queued\' AND cancel_requested=0',
+                (time.time_ns(), request_id)).rowcount
+            if changed != 1:
+                return None
+        return self._require(request_id)
 
     def recover_interrupted(self) -> int:
         """Startup recovery: anything left mid-flight failed with a retryable code."""
@@ -236,6 +250,20 @@ class GatewayStore:
                 'UPDATE tasks SET state=\'failed\',error_code=\'backend_unavailable\','
                 'finished_ns=? WHERE state IN (\'queued\',\'running\')',
                 (time.time_ns(),)).rowcount
+
+    def recover_stale_running(self, *, lease_seconds: float,
+                              now: float | None = None) -> int:
+        """Fail running tasks whose lease expired so clients can resubmit them."""
+        if lease_seconds <= 0:
+            raise ValueError('lease_seconds must be positive')
+        moment = time.time() if now is None else now
+        cutoff_ns = int((moment - lease_seconds) * 1_000_000_000)
+        with self._writing():
+            return self._db.execute(
+                'UPDATE tasks SET state=\'failed\',error_code=\'backend_unavailable\','
+                'finished_ns=? WHERE state=\'running\' '
+                'AND (started_ns IS NULL OR started_ns<?)',
+                (int(moment * 1_000_000_000), cutoff_ns)).rowcount
 
     def expire(self, *, retention_hours: float, now: float | None = None) -> int:
         moment = time.time() if now is None else now

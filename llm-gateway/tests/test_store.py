@@ -1,15 +1,35 @@
 """llm-gateway: local inference execution per the frozen remote contract."""
 import json
+import sqlite3
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from llm_gateway.store import GatewayStore, REQUEUEABLE, StorageError
+from llm_gateway.store import (GatewayStore, REQUEUEABLE, RecoverableStorageError,
+                               StorageError)
 
 
 def row(store, request_id):
     return store.get(request_id)
+
+
+class FailingDB:
+    def __init__(self, error):
+        self.error = error
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        return False
+
+    def execute(self, *args, **kwargs):
+        raise self.error
+
+    def close(self):
+        pass
 
 
 class StoreTests(unittest.TestCase):
@@ -95,6 +115,47 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.get('fresh')['state'], 'queued')
         # An expired task can be requeued under the same request identity.
         self.assertEqual(self.store.requeue('done')['state'], 'queued')
+
+    def test_operational_error_is_recoverable_and_others_are_fatal(self):
+        with mock.patch.object(self.store, '_db',
+                               FailingDB(sqlite3.OperationalError('database is locked'))):
+            with self.assertRaises(RecoverableStorageError):
+                self.submit()
+        with mock.patch.object(self.store, '_db',
+                               FailingDB(sqlite3.DatabaseError('database disk image is malformed'))):
+            with self.assertRaises(StorageError) as caught:
+                self.submit()
+        self.assertNotIsInstance(caught.exception, RecoverableStorageError)
+
+    def test_next_queued_normalizes_bare_storage_errors(self):
+        self.submit()
+        with mock.patch.object(self.store, '_db',
+                               FailingDB(sqlite3.OperationalError('database is locked'))):
+            with self.assertRaises(RecoverableStorageError):
+                self.store.next_queued()
+        self.assertEqual(self.store.get('r1')['state'], 'queued')
+
+    def test_stale_running_is_failed_for_resubmission(self):
+        self.submit('stale')
+        self.submit('fresh')
+        self.store.claim('stale')
+        self.store.claim('fresh')
+        now = time.time()
+        self.store._db.execute(
+            'UPDATE tasks SET started_ns=? WHERE request_id=?',
+            (int((now - 3600) * 1_000_000_000), 'stale'))
+        self.store._db.execute(
+            'UPDATE tasks SET started_ns=? WHERE request_id=?',
+            (int((now - 10) * 1_000_000_000), 'fresh'))
+        self.assertEqual(self.store.recover_stale_running(
+            lease_seconds=60, now=now), 1)
+        stale = self.store.get('stale')
+        self.assertEqual((stale['state'], stale['error_code']),
+                         ('failed', 'backend_unavailable'))
+        self.assertEqual(self.store.get('fresh')['state'], 'running')
+        self.assertEqual(self.store.requeue('stale')['state'], 'queued')
+        with self.assertRaises(ValueError):
+            self.store.recover_stale_running(lease_seconds=0)
 
     def test_readonly_open_requires_existing_current_database(self):
         with self.assertRaises(StorageError):
