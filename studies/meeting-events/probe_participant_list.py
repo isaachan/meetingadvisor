@@ -97,7 +97,8 @@ def resolve_start(meeting_no, token):
     return start
 
 
-def probe(token, query, *, max_pages=20, dump=False, secrets=()):
+def probe(token, query, *, max_pages=20, dump=False, secrets=(), sample_context=None):
+    sample_context = sample_context or {}
     rows, seen = 0, set()
     for page in range(1, max_pages + 1):
         status, result = fetch(TARGET, token, query)
@@ -108,14 +109,16 @@ def probe(token, query, *, max_pages=20, dump=False, secrets=()):
         if not isinstance(people, list) or any(not isinstance(row, dict) for row in people):
             raise RuntimeError('participant_list 返回 code=0，但缺少有效 participants 列表')
         rows += len(people)
-        emit('participant_list', secrets=secrets, endpoint=TARGET, http_status=status,
+        emit('participant_list', secrets=secrets, **sample_context,
+             endpoint=TARGET, http_status=status,
              api_code=result['code'], page=page, api_access_confirmed=True,
              participant_count=len(people),
              participants=[{key: row[key] for key in DEVICE_FIELDS if key in row}
                            for row in people],
              **({'response': result} if dump else {}))
         if not data.get('has_more'):
-            emit('verdict', complete=True, api_access_confirmed=True, participant_count=rows,
+            emit('verdict', **sample_context, complete=True,
+                 api_access_confirmed=True, participant_count=rows,
                  note='仅证明当前身份与授权组合可访问；空列表不能证明设备字段可用')
             return 0
         cursor = data.get('page_token')
@@ -123,7 +126,8 @@ def probe(token, query, *, max_pages=20, dump=False, secrets=()):
             raise RuntimeError('分页标记缺失或重复；已成功页面不足以证明结果完整')
         seen.add(cursor)
         query = {**query, 'page_token': cursor}
-    emit('verdict', complete=False, api_access_confirmed=True, participant_count=rows,
+    emit('verdict', **sample_context, complete=False,
+         api_access_confirmed=True, participant_count=rows,
          note='达到 --max-pages；结果不完整')
     return 1
 

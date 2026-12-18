@@ -1,6 +1,8 @@
 # participant_list 权限探针（2026-12-18）
 
-目标：验证 `GET /open-apis/vc/v1/participant_list` 在现有用户权限、新增权限、会议管理员及应用身份下的访问结果；顺带观察同一账号用电脑和手机入会时的 `device` 记录。**尚未实测，不能把离线测试当作飞书权限验证结果。**
+目标：验证 `GET /open-apis/vc/v1/participant_list` 在现有用户权限、新增权限、会议管理员及应用身份下的访问结果；顺带观察同一账号用电脑和手机入会时的 `device` 记录。
+
+2026-12-18 用户提供的实测：仅 `vc:meeting.meetingevent:read` 返回 `99991679`；个人测试应用实际授予 `vc:meeting.meetingevent:read` + `vc:room:readonly` 后，接口成功返回一条 MAC 记录。同一账号手机入会后返回同一用户的 MAC 与 IPHONE 两条记录，离会时间均为 `-`。这证明该账号／应用／会议组合可读取设备记录；尚未单独验证后台管理员要求，也未验证 `meetings/{id}.participants` 的多设备形态。
 
 脚本：`probe_participant_list.py`，仅标准库。复用本目录 PKCE 登录，token / refresh token 不落盘；只读取会议数据，不修改应用权限、会议或服务。用户身份默认请求 `vc:meeting.meetingevent:read`；不会自动追加管理权限。
 
@@ -34,6 +36,15 @@ python3 studies/meeting-events/probe_participant_list.py 123456789 \
 ```
 
 ## 权限对照
+
+后台开通与本次 OAuth 授权是两步。实际跑通的命令为：
+
+```bash
+.venv-local/bin/python studies/meeting-events/probe_participant_list.py 123456789 \
+  --scope vc:meeting.meetingevent:read --scope vc:room:readonly
+```
+
+确认 `granted_scopes` 包含两项；不传 `--scope` 时，原权限探针仍只申请 baseline。文档中的历史 scope 说明与不同应用控制台的可申请情况可能不同，不能只根据 API 错误里的候选项断言一定可新增申请。
 
 对同一场会议保留准确的查询时间，按以下顺序对照；探针不自动修改应用权限或管理员角色。
 
@@ -96,10 +107,35 @@ source studies/meeting-events/local.env
 
 访问成功后，让同一账号电脑与手机同时在线，用相同命令再次采样；比较 `user_id`、`device`、入离会时间，分别观察“双端在线”和“其中一端退出”。这只能验证此接口的记录形态，不能据此推断 `meetings/{id}.participants` 也按设备返回。
 
+## 双接口对照：advisor 是否误判多设备
+
+使用新脚本 `probe_multi_device.py`。请使用项目 `.venv-local/bin/python`（需要导入仓库当前 advisor 判断函数），保持同一账号的电脑和手机均在会，然后执行，替换真实会议号：
+
+```bash
+.venv-local/bin/python studies/meeting-events/probe_multi_device.py 278083329
+```
+
+此脚本默认一次 OAuth 同时请求 `vc:meeting.meetingevent:read` 与 `vc:room:readonly`，不需要反复授权。若设置了 `FEISHU_USER_ACCESS_TOKEN` 则复用它，实际 scope 记为未知。按终端提示完成三阶段，每次等设备状态稳定后按回车：
+
+1. `both_online`：电脑和手机都保持在会。
+2. `phone_left`：仅手机退出会议，电脑保持在线。
+3. `phone_rejoined`：手机用同一账号重新加入，电脑保持在线。
+
+每阶段默认采样两次，间隔 3 秒；`--samples` 与 `--interval` 可调整。会议 ID 在实验开始时绑定，后续不切换到同号新会议。每次采样按顺序读取两个接口（不是原子快照），输出相同 `experiment_phase / sample / meeting_id` 便于配对：
+
+- `meeting_details`：`meetings/{id}?with_participants=true&user_id_type=open_id` 的参会列表，以及 `advisor_presence`。直接调用当前 `FeishuMeetingObserver._presence_evidence`，不会用设备接口的记录数代替在会判断。
+- `participant_list`：设备明细。退出手机后可能仍保留历史设备记录，应对照 `leave_time`，不能只看记录数。
+
+`binding.owner_ids` 来自授权用户的 `user_info`，包含接口实际返回的 open_id / user_id / union_id。输出保留各接口原有 ID，便于发现 ID 类型差异，不会把设备接口的短 ID 强行当作 open_id。
+
+若双端在线时 `advisor_presence.owner_match_count=2` 且 `presence_reason=owner_multiple_matches`，就复现了当前 advisor 的重复匹配问题；若匹配一条且 `owner_presence=present`，则本次样本没有触发该问题。`owner_not_found` 需先核对 ID，不能归因于多设备。`participants` 缺失或接口失败也不构成离会证据。
+
+脚本不会修改运行中的 advisor 会话；它只对真实响应运行现有纯判断函数。即使判断为 `unknown`，也不能据此宣称生产会话已暂停。`--dump` 可打印完整响应；实验不自动写文件。
+
 退出码：0 = 完整访问成功（允许空列表）；1 = 请求失败／结果不完整；2 = 参数错误；130 = 手动中断。
 
 离线检查：
 
 ```bash
-python3 -m unittest discover -s studies/meeting-events -p 'test_*.py'
+.venv-local/bin/python -m unittest discover -s studies/meeting-events -p 'test_*.py'
 ```
