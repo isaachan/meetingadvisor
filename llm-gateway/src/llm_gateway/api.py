@@ -75,6 +75,13 @@ def create_handler(app: GatewayApp):
                 if self.path == '/healthz':
                     self._send(200, {'status': 'ok'})
                     return
+                if self.path == '/readyz':
+                    scheduler = app.scheduler
+                    if scheduler is None or scheduler.healthy():
+                        self._send(200, {'status': 'ready'})
+                    else:
+                        self._send(503, {'status': 'not_ready'})
+                    return
                 match = JOB_PATH.fullmatch(self.path)
                 if match:
                     bind_log_context(request_id=match.group(1))

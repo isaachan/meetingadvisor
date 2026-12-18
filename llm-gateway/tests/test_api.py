@@ -78,12 +78,37 @@ class ApiTests(unittest.TestCase):
     def test_health_and_full_success_flow(self):
         status, body = self.request('GET', '/healthz')
         self.assertEqual((status, body['status']), (200, 'ok'))
+        status, body = self.request('GET', '/readyz')
+        self.assertEqual((status, body['status']), (200, 'ready'))
         status, body = self.request('POST', '/v1/inference-jobs', payload(
             metadata={'fake': {'behavior': 'ok', 'reply': 'HTTP 回答', 'keys': ['s:1']}}))
         self.assertEqual(status, 202)
         done = self.wait_state('req-0001', 'succeeded')
         self.assertEqual(done['result']['decision']['reply'], 'HTTP 回答')
         self.assertIn('queued_ms', done['result']['timings'])
+
+    def test_readyz_follows_worker_liveness_while_healthz_stays_live(self):
+        status, body = self.request('GET', '/readyz')
+        self.assertEqual((status, body['status']), (200, 'ready'))
+        self.scheduler.stop()
+        status, body = self.request('GET', '/readyz')
+        self.assertEqual((status, body['status']), (503, 'not_ready'))
+        status, body = self.request('GET', '/healthz')
+        self.assertEqual((status, body['status']), (200, 'ok'))
+
+    def test_readyz_without_scheduler_is_ready(self):
+        app = GatewayApp(self.service, None)
+        server = create_server(app, host='127.0.0.1', port=0)
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever,
+                                  kwargs={'poll_interval': 0.05}, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        url = f'http://127.0.0.1:{server.server_address[1]}/readyz'
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(url, timeout=10) as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(json.loads(response.read())['status'], 'ready')
 
     def test_session_prewarm_endpoint_binds_owner(self):
         class Catalogs:
