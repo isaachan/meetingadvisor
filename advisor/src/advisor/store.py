@@ -269,6 +269,20 @@ def _upgrade_v15_to_v16(db) -> None:
         db.execute(statement)
 
 
+def _upgrade_v16_to_v17(db) -> None:
+    for name, kind in (('activated_at', 'REAL'), ('waiting_deadline_at', 'REAL'),
+                       ('binding_mismatch', 'TEXT')):
+        if name not in _columns(db, 'sessions'):
+            db.execute(f'ALTER TABLE sessions ADD COLUMN {name} {kind}')
+    # Existing sessions retain their lifecycle and original idle baseline.
+    db.execute("UPDATE sessions SET activated_at=started_at WHERE phase!='waiting'")
+    for name in ('sessions_instance', 'sessions_vc_meeting',
+                 'sessions_supervisor_instance', 'sessions_supervisor_vc'):
+        db.execute('DROP INDEX IF EXISTS ' + name)
+    for statement in SESSION_MODE_INDEXES:
+        db.execute(statement)
+
+
 MIGRATIONS = (
     (3, _upgrade_v3_to_v4),
     (4, _upgrade_v4_to_v5),
@@ -283,6 +297,7 @@ MIGRATIONS = (
     (13, _upgrade_v13_to_v14),
     (14, _upgrade_v14_to_v15),
     (15, _upgrade_v15_to_v16),
+    (16, _upgrade_v16_to_v17),
 )
 
 
@@ -433,7 +448,8 @@ class SessionStore:
                        event_id, description='', documents=None, material_state=None,
                        idle_timeout_s=900, now=None, instance_key=None,
                        organizer_open_id=None, vc_meeting_id=None, operation_id=None,
-                       is_supervisor_session=False):
+                       is_supervisor_session=False, initial_phase='running',
+                       waiting_deadline_at=None):
         """STATE_MACHINES v2 S1: non-ended-instance creation with claim checks.
 
         Returns ``(session, existing)``. Raises StateError('session_claimed' |
@@ -445,6 +461,8 @@ class SessionStore:
         sessions apply the binding and instance matches to the requesting
         owner's own supervisor sessions and skip the claim rule.
         """
+        if initial_phase not in ('waiting', 'running'):
+            raise StateError('invalid_state')
         moment = time.time() if now is None else now
         organizer = organizer_open_id or owner_open_id
         key = instance_key or meeting_instance_key(
@@ -511,7 +529,8 @@ class SessionStore:
                     material_state=material['state'],
                     created_ns=int(moment * 1_000_000_000), started_at=moment,
                     idle_timeout_s=idle_timeout_s, vc_meeting_id=vc_meeting_id,
-                    is_supervisor_session=is_supervisor_session)
+                    is_supervisor_session=is_supervisor_session, initial_phase=initial_phase,
+                    waiting_deadline_at=waiting_deadline_at)
             except sqlite3.IntegrityError:
                 raise StateError('session_claimed') from None
             if not is_supervisor_session:
@@ -573,11 +592,11 @@ class SessionStore:
             row = self._db.execute(
                 '''WITH eligible AS (
                        SELECT s.session_id, s.meeting_instance_key,
-                              s.started_at, s.ended_ns
+                              COALESCE(s.activated_at,s.started_at) AS started_at, s.ended_ns
                        FROM sessions AS s
                        WHERE s.phase='ended' AND s.ended_ns IS NOT NULL
                          AND s.is_supervisor_session=0
-                         AND (s.last_audio_at > s.started_at OR EXISTS (
+                         AND (s.last_audio_at > COALESCE(s.activated_at,s.started_at) OR EXISTS (
                              SELECT 1 FROM sources AS src
                              WHERE src.session_id=s.session_id
                                AND src.acked_sequence > 0))
@@ -729,8 +748,14 @@ class SessionStore:
             prev = session['owner_presence']
             confirmed = owner_presence if owner_presence in ('present', 'left') else prev
             target = None
-            if meeting_status == 'ended' and phase in ('running', 'paused'):
+            expired_wait = (phase == 'waiting' and session['waiting_deadline_at'] is not None
+                            and moment >= session['waiting_deadline_at'])
+            if expired_wait:
                 target = 'draining'
+            elif meeting_status == 'ended' and phase in ('waiting', 'running', 'paused'):
+                target = 'draining'
+            elif phase == 'waiting' and session['vc_meeting_id'] and owner_presence == 'present':
+                target = 'running'
             elif phase == 'running' and owner_presence == 'left' and prev == 'present':
                 target = 'paused'
             elif phase == 'paused' and owner_presence == 'present':
@@ -744,8 +769,14 @@ class SessionStore:
             tx.sessions.apply_observation(
                 session_id, phase=target, presence=confirmed,
                 observed_at=snap_at, deadline=deadline)
+            if phase == 'waiting' and target == 'running':
+                tx.connection.execute(
+                    'UPDATE sessions SET activated_at=?,last_audio_at=?,binding_mismatch=NULL '
+                    'WHERE session_id=?', (moment, moment, session_id))
             session_event(tx, session_id, target,
-                          reason='meeting_ended' if target == 'draining' else 'owner_presence',
+                          reason=('waiting_expired' if expired_wait else
+                                  'meeting_ended' if target == 'draining' else
+                                  'meeting_bound' if phase == 'waiting' else 'owner_presence'),
                           now=moment)
             if target == 'paused':
                 # 已定「立即作废」：在途任务作废、未发送回答取消（同事务）
@@ -759,7 +790,7 @@ class SessionStore:
         """Bind with occurrence evidence and mode-scoped VC uniqueness."""
         with self.unit_of_work() as tx:
             session = tx.sessions.require(session_id)
-            if session['phase'] not in ('running', 'paused'):
+            if session['phase'] not in ('waiting', 'running', 'paused'):
                 if diagnostic is not None:
                     diagnostic.update(reason='binding_session_inactive', phase=session['phase'])
                 return False
@@ -1043,7 +1074,8 @@ class SessionStore:
     @_locked
     def prepare_job(self, session_id, settings, role_version, *, now):
         session = self.require_session(session_id)
-        if (session['generation'] <= session['decided_generation']
+        if (session['phase'] != 'running'
+                or session['generation'] <= session['decided_generation']
                 or session['retry_at'] > now):
             return None
         snapshot = self.snapshot(session_id, settings, now=now)

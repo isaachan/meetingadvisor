@@ -14,19 +14,19 @@ from .errors import StateError, StorageError
 from .control import SCHEMA as CONTROL_SCHEMA
 from .models import JobState, ReplyState
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 SESSION_MODE_INDEXES = (
     'CREATE UNIQUE INDEX sessions_instance ON sessions(meeting_instance_key) '
-    "WHERE phase IN ('running','paused','draining') AND is_supervisor_session=0",
+    "WHERE phase IN ('waiting','running','paused','draining') AND is_supervisor_session=0",
     'CREATE UNIQUE INDEX sessions_supervisor_instance '
     'ON sessions(owner_open_id,meeting_instance_key) '
-    "WHERE phase IN ('running','paused','draining') AND is_supervisor_session=1",
+    "WHERE phase IN ('waiting','running','paused','draining') AND is_supervisor_session=1",
     'CREATE UNIQUE INDEX sessions_vc_meeting ON sessions(vc_meeting_id) '
-    "WHERE vc_meeting_id IS NOT NULL AND phase IN ('running','paused','draining') "
+    "WHERE vc_meeting_id IS NOT NULL AND phase IN ('waiting','running','paused','draining') "
     'AND is_supervisor_session=0',
     'CREATE UNIQUE INDEX sessions_supervisor_vc ON sessions(owner_open_id,vc_meeting_id) '
-    "WHERE vc_meeting_id IS NOT NULL AND phase IN ('running','paused','draining') "
+    "WHERE vc_meeting_id IS NOT NULL AND phase IN ('waiting','running','paused','draining') "
     'AND is_supervisor_session=1',
 )
 
@@ -49,6 +49,7 @@ SCHEMA = (
         material_version TEXT, material_state TEXT NOT NULL DEFAULT 'disabled',
         created_ns INTEGER NOT NULL, started_at REAL NOT NULL, ended_ns INTEGER,
         last_audio_at REAL, drain_deadline_at REAL,
+        activated_at REAL, waiting_deadline_at REAL, binding_mismatch TEXT,
         owner_presence TEXT, observed_at REAL, vc_meeting_id TEXT,
         drain_diagnostics TEXT,
         idle_timeout_s INTEGER NOT NULL DEFAULT 900,
@@ -122,8 +123,9 @@ SCHEMA = (
 
 SCHEMA += CONTROL_SCHEMA
 
-SESSION_PHASES = ('running', 'paused', 'draining', 'ended')
-SESSION_TRANSITIONS = {('running', 'paused'), ('paused', 'running'),
+SESSION_PHASES = ('waiting', 'running', 'paused', 'draining', 'ended')
+SESSION_TRANSITIONS = {('waiting', 'running'), ('waiting', 'draining'),
+                       ('running', 'paused'), ('paused', 'running'),
                        ('running', 'draining'), ('paused', 'draining'),
                        ('draining', 'ended')}
 SUBSCRIPTION_STATES = ('requested', 'approved', 'denied', 'expired',
@@ -339,7 +341,7 @@ class SessionRepository:
         scope, params = self.mode_scope(is_supervisor_session, owner)
         row = self.connection.execute(
             "SELECT * FROM sessions WHERE meeting_no=? AND event_calendar_id=? "
-            "AND event_id=? AND phase IN ('running','paused') AND " + scope
+            "AND event_id=? AND phase IN ('waiting','running','paused') AND " + scope
             + ' ORDER BY started_at DESC LIMIT 1',
             (meeting_no, event_calendar_id, event_id, *params)).fetchone()
         return dict(row) if row else None
@@ -359,7 +361,7 @@ class SessionRepository:
         scope, params = self.mode_scope(is_supervisor_session, owner)
         row = self.connection.execute(
             "SELECT * FROM sessions WHERE meeting_instance_key=? "
-            "AND phase IN ('running','paused','draining') AND " + scope,
+            "AND phase IN ('waiting','running','paused','draining') AND " + scope,
             (key, *params)).fetchone()
         return dict(row) if row else None
 
@@ -367,7 +369,7 @@ class SessionRepository:
         scope, params = self.mode_scope(is_supervisor_session, owner)
         row = self.connection.execute(
             "SELECT * FROM sessions WHERE vc_meeting_id=? "
-            "AND phase IN ('running','paused','draining') AND " + scope,
+            "AND phase IN ('waiting','running','paused','draining') AND " + scope,
             (vc_meeting_id, *params)).fetchone()
         return dict(row) if row else None
 
@@ -376,19 +378,21 @@ class SessionRepository:
                stream_token: str, organizer_open_id: str, material_version: str | None,
                material_state: str, created_ns: int, started_at: float,
                idle_timeout_s: int, vc_meeting_id: str | None,
-               is_supervisor_session: bool = False) -> None:
+               is_supervisor_session: bool = False, initial_phase: str = 'running',
+               waiting_deadline_at: float | None = None) -> None:
         self.connection.execute(
             '''INSERT INTO sessions(
                    session_id,owner_open_id,meeting_no,title,
                    event_calendar_id,event_id,meeting_instance_key,phase,
                    stream_token,organizer_open_id,material_version,
                    material_state,created_ns,started_at,last_audio_at,
-                   idle_timeout_s,vc_meeting_id,is_supervisor_session)
-               VALUES (?,?,?,?,?,?,?,'running',?,?,?,?,?,?,?,?,?,?)''',
+                   idle_timeout_s,vc_meeting_id,is_supervisor_session,activated_at,waiting_deadline_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
             (session_id, owner_open_id, meeting_no, title[:200],
-             event_calendar_id, event_id, instance_key, stream_token, organizer_open_id,
+             event_calendar_id, event_id, instance_key, initial_phase, stream_token, organizer_open_id,
              material_version, material_state, created_ns, started_at, started_at,
-             idle_timeout_s, vc_meeting_id, int(is_supervisor_session)))
+             idle_timeout_s, vc_meeting_id, int(is_supervisor_session),
+             started_at if initial_phase == 'running' else None, waiting_deadline_at))
 
     def phase(self, session_id: str) -> str | None:
         row = self.connection.execute(
@@ -429,7 +433,7 @@ class SessionRepository:
     def unfinished_same_meeting(self, meeting_no: str, session_id: str) -> list[dict]:
         return [dict(row) for row in self.connection.execute(
             "SELECT * FROM sessions WHERE meeting_no=? AND session_id!=? "
-            "AND phase IN ('running','paused','draining')", (meeting_no, session_id))]
+            "AND phase IN ('waiting','running','paused','draining')", (meeting_no, session_id))]
 
     def acquire_lease(self, session_id: str, owner: str, *, expires_at: float,
                       now: float) -> bool:
@@ -495,7 +499,7 @@ class SessionRepository:
 
     def list_active(self, owner_open_id: str | None = None, *,
                     is_supervisor_session: bool | None = None) -> list[dict]:
-        query = ("SELECT * FROM sessions WHERE phase IN ('running','paused','draining')"
+        query = ("SELECT * FROM sessions WHERE phase IN ('waiting','running','paused','draining')"
                  ' ORDER BY started_at DESC')
         params: tuple = ()
         if owner_open_id is not None:
@@ -519,7 +523,7 @@ class SessionRepository:
     def recoverable(self) -> list[dict]:
         return [dict(row) for row in self.connection.execute(
             'SELECT session_id,phase FROM sessions '
-            "WHERE phase IN ('running','paused','draining')")]
+            "WHERE phase IN ('waiting','running','paused','draining')")]
 
     def by_meeting_no(self, meeting_no: str, *, normal_only=False) -> list[dict]:
         return [dict(row) for row in self.connection.execute(
@@ -531,7 +535,7 @@ class SessionRepository:
         """Occurrence + phase for every active normal-mode session."""
         return [dict(row) for row in self.connection.execute(
             "SELECT meeting_no,meeting_instance_key,phase FROM sessions "
-            "WHERE phase IN ('running','paused','draining') "
+            "WHERE phase IN ('waiting','running','paused','draining') "
             "AND is_supervisor_session=0")]
 
 

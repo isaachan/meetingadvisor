@@ -18,7 +18,7 @@ class BotControlTests(unittest.TestCase):
         self.store = SessionStore(path)
         self.auth = FakeAuth()
         self.api = AdvisorApi(self.store, SupervisorSpy(), auth_client=self.auth,
-            calendar_validator=StubCalendarValidator(), ingest_url='ws://localhost', clock=lambda: 100)
+            calendar_validator=StubCalendarValidator(in_meeting=True), ingest_url='ws://localhost', clock=lambda: 100)
         self.control = ControlPlane(self.store)
 
     def tearDown(self):

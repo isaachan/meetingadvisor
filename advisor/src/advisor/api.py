@@ -51,15 +51,18 @@ class StubCalendarValidator(CalendarValidator):
     chat attendee_id -> member id collection for the v2.6 group-invite
     admission path. Default (no registry): one implicit occurrence per
     meeting_no that anyone can organize (stub-first stages; preserves the
-    pre-v2 stub behavior).
+    pre-v2 stub behavior). ``in_meeting=True`` additionally supplies explicit
+    synthetic VC binding evidence for active-session fixtures; the default
+    models a calendar selection awaiting the owner joining.
     """
 
     DEFAULT_START_TS = 1762800000
 
-    def __init__(self, description='', occurrences=None, live_meetings=None):
+    def __init__(self, description='', occurrences=None, live_meetings=None, *, in_meeting=False):
         self.description = description
         self.occurrences = occurrences
         self.live_meetings = live_meetings or {}
+        self.in_meeting = in_meeting
 
     def _occurrences_for(self, meeting_no):
         if self.occurrences is not None:
@@ -89,7 +92,9 @@ class StubCalendarValidator(CalendarValidator):
                                  in (occurrence.get('chat_members') or {}).items()},
                 'caller_ids': {owner_open_id},
                 'start': occurrence.get('start_ts', self.DEFAULT_START_TS),
-                'end': occurrence.get('start_ts', self.DEFAULT_START_TS) + 3600}
+                'end': occurrence.get('start_ts', self.DEFAULT_START_TS) + 3600,
+                'vc_meeting_id': f"stub-vc-{meeting_no}-{occurrence.get('start_ts', self.DEFAULT_START_TS)}"
+                    if self.in_meeting else None}
 
     def chat_member_hit(self, owner_open_id, binding, caller_ids):
         members_map = binding.get('chat_members') or {}

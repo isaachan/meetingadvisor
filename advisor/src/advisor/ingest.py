@@ -214,6 +214,8 @@ class _Connection:
             session = self.store.require_session(self.session_id)
         except StorageError:
             raise IngestError('bad_token', 'unknown session') from None
+        if session['phase'] == 'waiting':
+            raise IngestError('session_waiting', 'waiting for target meeting binding')
         if session['phase'] == 'paused':
             raise IngestError('session_paused', f"session is {session['phase']}")
         if session['phase'] != 'running':
@@ -362,7 +364,8 @@ class _Connection:
     async def _frame(self, raw: bytes):
         phase = self.store.require_session(self.session_id)['phase']
         if phase != 'running':
-            raise IngestError('session_paused' if phase == 'paused' else 'session_ended',
+            raise IngestError('session_waiting' if phase == 'waiting' else
+                              'session_paused' if phase == 'paused' else 'session_ended',
                               f'session is {phase}')
         if len(raw) < 4 or len(raw) > MAX_FRAME_BYTES or (len(raw) - 4) % 2:
             raise IngestError('bad_message', 'invalid frame')

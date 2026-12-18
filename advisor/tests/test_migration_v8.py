@@ -115,7 +115,7 @@ class MigrationTests(unittest.TestCase):
             "SELECT name,sql FROM sqlite_master WHERE type='index' "
             "AND name IN ('sessions_instance','sessions_vc_meeting')")}
         for name in ('sessions_instance', 'sessions_vc_meeting'):
-            self.assertIn("phase IN ('running','paused','draining')", rows[name])
+            self.assertIn("phase IN ('waiting','running','paused','draining')", rows[name])
 
     def test_claims_backfilled(self):
         store = self.open()

@@ -65,7 +65,10 @@ class SessionCreator:
                 organizer_open_id=binding.get('organizer') or owner,
                 vc_meeting_id=binding.get('vc_meeting_id'),
                 operation_id=body.get('_bot_operation_id'),
-                is_supervisor_session=is_supervisor_session)
+                is_supervisor_session=is_supervisor_session,
+                initial_phase='running' if binding.get('vc_meeting_id') else 'waiting',
+                waiting_deadline_at=(binding['end'] + 1800 if binding.get('end')
+                                     and not binding.get('vc_meeting_id') else None))
         except StateError as exc:
             failure = state_error(exc)
             if failure.code == 'claim_conflict':
@@ -105,12 +108,13 @@ class SessionCreator:
                              else 'calendar'),
             'meeting_instance_key': session['meeting_instance_key'],
             'started_at': session['started_at'], 'existing': existing,
+            'waiting_deadline_at': session['waiting_deadline_at'],
             'is_supervisor_session': bool(session['is_supervisor_session']),
             'recorder_command_args': {
                 'session': session['session_id'],
                 'event': f"{session['event_calendar_id']}/{session['event_id']}",
                 'url': self.ingest_url, 'token': token_row['stream_token'],
-            }}
+            } if session['phase'] == 'running' else None}
 
     def _gate_join_credentials(self, owner, meeting_no):
         missing = []

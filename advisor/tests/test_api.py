@@ -62,7 +62,7 @@ class FakeAuth:
 
 class FakeCalendar(StubCalendarValidator):
     def __init__(self, code=None, description='日历描述', live_code=None):
-        super().__init__(description)
+        super().__init__(description, in_meeting=True)
         self.code = code
         self.live_code = live_code
         self.live_calls = []

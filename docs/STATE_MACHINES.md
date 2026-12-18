@@ -8,6 +8,8 @@
 
 > **v2.3（2026-12-07，T39 / schema v16）**：正常与 supervisor 使用模式分离。历史全部 false；supervisor 按 owner+实例独立唯一、不写正常 claims、不支持订阅，正式统计仅 false。生命周期与恢复覆盖两种模式，名单撤权不主动停止已有会话。
 
+> **v2.4（2026-12-18，T75 / schema v17）**：日历上线先 `waiting`，可靠绑定目标会议且确认在会后进入 `running`；已证明在会的即时会议可直接 `running`。waiting 不收音频、不跑模型、不计 900 秒空闲，不接受新订阅，仍占用实例与 controller claim。仅等待会话在权威日历排期结束 + 30 分钟过期，持久化 `waiting_deadline_at`，原因 `waiting_expired`，不等同实际会议结束。旧会话保留 phase。
+
 ## 0. 术语与全局不变量
 
 - **会议实例（meeting instance）**：一场具体会议。日历会议 = 会议号 + 权威日历 occurrence，`meeting_instance_key = "{meeting_no}|{event_calendar_id}/{event_id}|{occurrence_start_unix}"`，各段全部取自**同一权威 occurrence**（经 owner 用户 OAuth 读到的日历事件实例）；`occurrence_start_unix` 为该场次固定排期开始时刻，同号跨天、同日两场、跨时区均产生不同 key。**即时会议（无日历事件）** = 会议号 + VC 会议 ID，`meeting_instance_key = "{meeting_no}|adhoc/{vc_meeting_id}|{vc_start_unix}"`，event 绑定为 `adhoc/<vc_meeting_id>`。
@@ -20,11 +22,13 @@
 
 ## 1. 会话状态机
 
-状态集：`running` / `paused` / `draining` / `ended`。`ended` 终态。**建会成功即 `running`**（不等待飞书会议开始、GUI 采集或 STT/模型健康）。
+状态集：`waiting` / `running` / `paused` / `draining` / `ended`。`ended` 终态。日历建会成功即 `waiting`，不等待 GUI 或模型健康；目标 VC 绑定及在会证据确认后才 `running`。
 
 | # | 从 | 迁移 | 触发 | 守卫 / 副作用 |
 |---|---|---|---|---|
-| S1 | — | → `running` | `POST /sessions` 成功 | 准入链（CONTRACT_ADVISOR_API §2）；写 controller claim；铸流令牌；监督器启动。同实例已有 ended 历史不阻塞（§1.4） |
+| S1 | — | → `waiting`（已证明在会的即时会议为 `running`） | `POST /sessions` 成功 | 准入链（CONTRACT_ADVISOR_API §2）；写 controller claim；铸流令牌；监督器启动。同实例已有 ended 历史不阻塞（§1.4） |
+| W1 | `waiting` | → `running` | 确认目标场次并绑定 VC、确认 owner present | 原子写首次 `activated_at` 和无音频起点；通知开始服务 |
+| W2 | `waiting` | → `draining` | 用户取消 / 管理员结束 / 可靠目标 ended / 等待窗口过期 | 关闭采集入口；沿用排空及 claim 释放流程 |
 | S2 | `running` | → `paused` | 确认 owner **在会→离会**（§4 观测输入） | 仅 session owner；创建时未入会/在会未知/查询失败/音频中断/GUI 停录均不算离会。副作用见 §1.2 |
 | S3 | `paused` | → `running` | 确认**同一** owner 回会 | 沿用同一 session、订阅与上下文；不自动重开采集（已定：手动）；恢复后新字幕正常驱动新决策 |
 | S4 | `running`/`paused` | → `draining` | owner `end` / admin end / 确认会议结束 / 900 秒无真实音频 | 写绝对 `drain_deadline_at`；拒新源、新订阅、新模型任务；900 秒在 paused 下**连续计时不冻结**；本 session 结束不可逆（实例可在其 ended 后重开，§1.4） |
@@ -37,10 +41,10 @@
 
 ### 1.1 900 秒无音频规则（唯一业务定值）
 
-- 空闲截止 = `max(created_at, last_audio_at) + idle_timeout_s(900)`，**绝对时刻**、持久化计算，重启不漂移。
+- 空闲截止 = `max(activated_at, last_audio_at) + idle_timeout_s(900)`，**绝对时刻**、持久化计算，重启不漂移。
 - **真实音频** = ingest 二进制帧；心跳/ping、`gap`/`stop`/`stream_end`、控制 JSON、建连握手一律**不续期**。
 - running 与 paused 连续计时（含 GUI 手工停录的空窗、owner 离会的空窗）；draining/ended 不再计。
-- 建会即起算：提前超过 900 秒建会且未开录 → S4 → 当前 session 结束；可在本场日历时间窗内重新入会（§1.4，bot/GUI 负责话术提醒）。
+- 首次进入 running 才起算，waiting 不计无音频超时；首次激活后 paused 连续计时，回会不重置。旧会话 activated_at 回填 started_at。
 - 停录后 900 秒内对同一 `running` session 再次 start（`resume:false` 新纪元）即续用，不新建会话。
 
 ### 1.2 paused 的即时副作用（已定「立即作废」）

@@ -1,5 +1,7 @@
 # Recorder 流式接入契约（recorder ↔ advisor ingest）
 
+**v1.3（2026-12-18，T75）**：新增 waiting 门禁与 `session_waiting`，protocol=1；仅 running 下发采集参数。
+
 状态：v1 于 2026-11-10 冻结（阶段 0.2）。**v1.1（2026-11-16，SM-01）**：新增错误码 `session_paused`（§3.4）、明确多段采集（§2.5）与 900 秒计时只认真实音频帧（§4.4）；`protocol=1` 不变，属兼容扩展。**v1.2（2026-11-29）**：支持即时会议绑定，`event` 可为 `adhoc/<vc_meeting_id>`（无日历事件），校验与普通绑定一致；`protocol=1` 不变。客户端为 `recorder`（WS 推流），服务端为 `advisor` 的 ingest 网关。变更需 bump `protocol` 版本并同步两侧实现与测试。上游设计：[ARCHITECTURE](../ARCHITECTURE.md) D2/D3；语义来源：旧 [CONTRACT_RECORDER_INPUT](CONTRACT_RECORDER_INPUT.md)（幂等/确认）与旧 [CONTRACT_STT_STREAM](CONTRACT_STT_STREAM.md)（WS 形态/断连）；会话 phase 语义见 [STATE_MACHINES](../STATE_MACHINES.md) v2。
 
 ## 1. 传输与基线
@@ -106,6 +108,7 @@
 | `bad_message` | 非法消息/帧（首帧非 start、二进制长度非法、sequence 回退、未知 type） | 停止重试，报告用户 |
 | `bad_token` | 流令牌未知/过期/吊销/与会话不匹配 | 停止重试（会话可能已被结束），提示用户找 bot 重新入会 |
 | `session_ended` | 会话已 ended 或 draining | 同上 |
+| `session_waiting`（v1.3） | 等待目标会议绑定，禁止开流、音频与 STT | 停止当前推流尝试；GUI 轮询到 running 并获得采集参数后可开始，不缓存重放等待期间音频 |
 | `session_paused`（v1.1） | 会话 paused（owner 离会，暂停辅助）：新连接被拒；在途连接由服务端冲刷后以此码关闭 | **停止重连**（非临时错误，重连只会再次被拒）；提示用户"会话已暂停"；GUI 保持会话可见，恢复 running 后由用户手动重新开始采集；CLI 以退出码 3 结束 |
 | `bad_binding` | `event` 与会话绑定不一致 | 停止重试，检查命令 |
 | `source_conflict` | 同 `(session, source)` 已有活跃连接 | 等待旧连接释放后重试 |

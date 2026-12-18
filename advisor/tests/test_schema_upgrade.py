@@ -22,7 +22,8 @@ VERSIONS = tuple(sorted(int(version) for version in FIXTURES))
 FINAL_COLUMNS = {
     'sessions': {'meeting_instance_key', 'organizer_open_id', 'last_audio_at',
                  'drain_deadline_at', 'owner_presence', 'observed_at',
-                 'vc_meeting_id', 'drain_diagnostics', 'is_supervisor_session'},
+                 'vc_meeting_id', 'drain_diagnostics', 'is_supervisor_session',
+                 'activated_at', 'waiting_deadline_at', 'binding_mismatch'},
     'jobs': {'timings'},
     'outbox': {'delivery_deadline_at'},
     'subscriptions': {'approval_deadline_at', 'closed_by'},
@@ -81,7 +82,7 @@ class SchemaUpgradeMatrixTests(unittest.TestCase):
                 'SELECT sql FROM sqlite_master WHERE type=? AND name=?',
                 ('index', name)).fetchone()
             self.assertIsNotNone(sql, name)
-            self.assertIn("phase IN ('running','paused','draining')", sql[0])
+            self.assertIn("phase IN ('waiting','running','paused','draining')", sql[0])
 
     def test_every_historical_version_upgrades(self):
         for version in VERSIONS:

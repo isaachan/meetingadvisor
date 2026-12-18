@@ -211,7 +211,7 @@ async function loadSessions(manual) {
   tbody.innerHTML = '';
   for (const s of rows) {
     const tr = document.createElement('tr');
-    const endable = s.phase === 'running' || s.phase === 'paused' || s.phase === 'draining';
+    const endable = s.phase === 'waiting' || s.phase === 'running' || s.phase === 'paused' || s.phase === 'draining';
     const endText = s.ended_at ? fmtTs(s.ended_at)
       : (s.phase === 'draining' && s.drain_deadline_at)
           ? `截止 ${fmtTs(s.drain_deadline_at)}${s.drain_forced_reason

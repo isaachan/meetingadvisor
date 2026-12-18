@@ -151,7 +151,7 @@ def main() -> None:
                                    meeting_observer=meeting_observer)
     docs_fetcher = None
     if args.calendar == 'stub' or args.calendar_stub:
-        calendar_validator = StubCalendarValidator(args.calendar_stub_description)
+        calendar_validator = StubCalendarValidator(args.calendar_stub_description, in_meeting=True)
     else:
         from .calendar import FeishuCalendarValidator
         from .feishu_docs import FeishuDocsFetcher

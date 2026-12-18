@@ -287,6 +287,17 @@ class StreamEndHandshakeTests(IngestBase):
 
 
 class RejectionTests(IngestBase):
+    def test_waiting_rejects_stream_before_stt_is_opened(self):
+        session, _ = self.store.create_session(owner_open_id='B', meeting_no='987654321',
+            title='waiting', event_calendar_id='cal', event_id='evt', initial_phase='waiting')
+        token = self.store.session_token(session['session_id'])['stream_token']
+        ws = self.client()
+        self.send(ws, self.start_payload(session_id=session['session_id'], stream_token=token,
+                                         event='cal/evt'))
+        self.assertEqual(json.loads(self.recv(ws))['code'], 'session_waiting')
+        self.assertEqual(self.factory.sinks, [])
+        self.assertEqual(self.store.source_row(session['session_id'], 'loopback'), None)
+
     def expect_error(self, ws, code):
         message = json.loads(self.recv(ws))
         self.assertEqual(message['type'], 'error')

@@ -81,7 +81,7 @@ class GuiFaceBase(unittest.TestCase):
         self.auth = FakeAuth()
         self.clock = ManualClock()
         self.api = AdvisorApi(self.store, SupervisorSpy(), auth_client=self.auth,
-                              calendar_validator=StubCalendarValidator(),
+                              calendar_validator=StubCalendarValidator(in_meeting=True),
                               ingest_url='ws://127.0.0.1:8400/ingest',
                               clock=self.clock)
         if self.GUI_POLICY is not None:

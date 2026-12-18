@@ -39,6 +39,7 @@ def redact_secrets(value):
 
 
 PHASES = {
+    "waiting": "等待入会绑定",
     "running": "进行中",
     "paused": "已暂停",
     "draining": "正在停止",
@@ -409,7 +410,7 @@ class BotService:
                 getter = (self.advisor.list_supervisor_sessions if name == supervisor_mode.END
                           else self.advisor.list_sessions)
                 targets = [s for s in getter(task["actor"]).get("sessions", [])
-                           if s["meeting_no"] == no and s["phase"] in ("running", "paused")]
+                           if s["meeting_no"] == no and s["phase"] in ("waiting", "running", "paused")]
                 if len(targets) == 1:
                     return self._dispatch(task, name, {"session_id": targets[0]["session_id"]}, snapshot)
                 return (supervisor_mode.sessions(self, task) if name == supervisor_mode.END
@@ -592,7 +593,7 @@ class BotService:
             if session is not None and session.get("phase") in PHASES:
                 phase = session["phase"]
                 phase_note = "\n会参谋：" + PHASES[phase]
-                if phase in ("running", "paused"):
+                if phase in ("waiting", "running", "paused"):
                     item_arguments["end"] = {"session_id": session["session_id"]}
                     allowed = ["end"]
                 else:
@@ -717,7 +718,7 @@ class BotService:
                         confirm_text=stop_confirm_text,
                     )
                 ]
-                if status["phase"] in ("running", "paused")
+                if status["phase"] in ("waiting", "running", "paused")
                 else []
             )
             items.append(

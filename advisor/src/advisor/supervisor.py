@@ -170,7 +170,7 @@ class SessionSupervisor:
         return False
 
     def _observe(self, state: _LoopState, session: dict, now: float):
-        if (self.meeting_observer is None or session['phase'] not in ('running', 'paused')
+        if (self.meeting_observer is None or session['phase'] not in ('waiting', 'running', 'paused')
                 or now < state.next_observation_at):
             return session, now
         state.next_observation_at = now + self.settings.observe_poll_s
@@ -209,6 +209,12 @@ class SessionSupervisor:
     def _active_tick(self, state: _LoopState, session: dict, now: float) -> None:
         session_id = state.session_id
         phase = session['phase']
+        if phase == 'waiting':
+            deadline = session['waiting_deadline_at']
+            if deadline is not None and now >= deadline:
+                self.store.set_phase(session_id, 'draining', now=now,
+                                     reason='waiting_expired')
+            return
         if phase == 'paused':
             # Owner is away: refuse live capture (idempotent sweep).
             self.close_ingest(session_id, paused=True)
@@ -342,9 +348,11 @@ class SessionSupervisor:
             row = session or self.store.require_session(session_id)
         except StorageError:
             return False
+        if row['phase'] == 'waiting':
+            return False
         timeout = row['idle_timeout_s'] if row['idle_timeout_s'] is not None \
             else self.settings.idle_timeout_s
-        base = row['last_audio_at'] or row['started_at']
+        base = max(row['last_audio_at'] or 0, row['activated_at'] or row['started_at'])
         return self.clock() >= base + timeout
 
     def _idle_timeout(self, session_id):
