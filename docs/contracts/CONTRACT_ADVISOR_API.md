@@ -102,11 +102,11 @@
 
 ```json
 {"session_id": "s-3f9c", "meeting_no": "123456789", "title": "周会",
-  "phase": "running", "meeting_kind": "calendar",
+  "phase": "waiting", "meeting_kind": "calendar",
   "meeting_instance_key": "123456789|cal_x/evt_y|1762801200",
   "started_at": "2026-11-10T14:00:00+08:00",
-  "recorder_command_args": {"session": "s-3f9c", "event": "cal_x/evt_y",
-    "url": "ws://server:8400/ingest", "token": "st-xxx", "mic": false}}
+  "waiting_deadline_at": 1762806600,
+  "recorder_command_args": null}
 ```
 
 即时会议的 `meeting_kind` 为 `instant`，`title` 取 VC 会议主题（缺失时 `即时会议`），`meeting_instance_key` 形如 `123456789|adhoc/<vc_meeting_id>|1762801200`，`recorder_command_args.event` 为 `adhoc/<vc_meeting_id>`；不读取日历描述/文档，材料为空。
@@ -117,7 +117,7 @@
 - 循环日程解析（v2.4，2026-11-18 小A daily 会 bug）：飞书 events 列表 API 返回系列 master（`<uid>_0`，start/end=**第一场**）与例外场（`<uid>_<original_time>`，`is_exception`/`recurring_event_id`），不展开场次且不限查询窗（anchor 语义）。advisor 本地展开 RRULE 子集（FREQ=DAILY/WEEKLY/MONTHLY/YEARLY + INTERVAL/COUNT/UNTIL/BYDAY(周)/BYMONTHDAY(月)），同系列条目归并：例外场按原槽位覆盖、取消的例外场=删除该场；"此日程及后续"拆分出的同号系列各自展开。绑定 occurrence 实例 id `<uid>_<start>`（对齐 legacy 方案 B materials.py 的实例规则）——同系列每场各占独立 `meeting_instance_key`，与 STATE_MACHINES §0 每场一会对齐。不支持的 RRULE（如 `FREQ=MONTHLY;BYDAY=2TU`）回退按第一场绑定（修复前行为）。
 - 小C 邀请名单数据源（v2.5，2026-11-18 supervisor 误报 not_invited bug）：events 列表 API **不返回** `attendees[]`；准入需命中邀请名单（非组织者）时，advisor 按绑定场次实例 id 调用 attendees 专用接口拉取真实名单（removed 与非 user 类型不参与匹配），组织者路径不发起该调用；拉取失败 fail-closed 为 `auth_unavailable`。
 - 邀请名单含受邀群组成员（v2.6，2026-11-19 小C 群邀误报 not_invited bug）：attendees 名单中的 chat（群组）类型参与人（`attendee_id=chat_*`）同样构成邀请证明。user 直接命中失败且存在 chat 参与人时，advisor 以调用者本人 token 按场分页拉取 chat_members（≤20 页×100，removed 成员剔除，user_id/open_id/union_id 多键匹配）——该接口仅对**在群内**的调用者开放，恰与"受邀群组成员"场景自洽。飞书侧确定性拒绝（不在群内/参与人列表不可见，如 194001/194000）= 该群不构成证明、继续其余群；传输/认证故障与页数截断 fail-closed 为 `auth_unavailable`（截断只可能漏掉真命中）。组织者路径与 user 直接命中路径不发起该调用。
-- v2 提醒义务（bot 话术层，SM-12 落实）：建会成功回复须提示「建会后 900 秒内需开始采集，超时本场 session 结束；可在本场时间窗内重新入会」。
+- v2 提醒义务（bot 话术层，SM-12 落实）：日历创建回复“等待确认入会”，确认绑定后通知开始服务；首次 running 后才起算 900 秒无音频，waiting 不使用该计时。
 - 凭据缺失/失效（409）：
 
 ```json
@@ -127,11 +127,11 @@
 
   小A/小C 完成授权后重发入会指令（state 已绑定意图，auth 侧可提示续接）。
 - 拒绝码全集：`authorization_required` / `meeting_not_found` / `calendar_not_found` / `meeting_ambiguous` / `not_organizer` / `not_supervisor` / `not_invited` / `not_in_meeting` / `outside_window` / `session_claimed` / `instance_draining` / `claim_conflict`（`instance_ended` 保留兼容、不再产生）。
-- 幂等与并发：同一 owner 对同一实例的 running/paused 会话重试 → 返回既有会话（`existing:true`，不重建、令牌不换）；同一日历事件改期后再入会 → 复用本人同模式的 running/paused 会话并把实例键更新为新场次（新键已被同作用域未结束会话占用时保留原键）；draining 重试 → `instance_draining`；已 ended 后再发入会（新 message_id/幂等键）→ 新建会话。并发双人抢占同一实例 → 事务级唯一约束，后到者 `session_claimed`；同 key 重放 → 原响应。
+- 幂等与并发：同一 owner 对同一实例的 waiting/running/paused 会话重试 → 返回既有会话（`existing:true`，不重建、令牌不换）；同一日历事件改期后再入会 → 复用本人同模式的 waiting/running/paused 会话并把实例键更新为新场次（新键已被同作用域未结束会话占用时保留原键）；draining 重试 → `instance_draining`；已 ended 后再发入会（新 message_id/幂等键）→ 新建会话。并发双人抢占同一实例 → 事务级唯一约束，后到者 `session_claimed`；同 key 重放 → 原响应。
 
 ### 2.1 `POST /supervisor/sessions` —— 显式 supervisor 上线（T39）
 
-请求结构与 `/sessions` 相同；服务端先校验 owner 的 enabled 名单，然后复用凭据门、日历邀请／群组证明与时间窗或即时在会证明。普通入会失败不会调用此入口。响应固定 `is_supervisor_session: true`（普通入口为 false），同 owner、同实例或同事件绑定（含改期）复用 running/paused，不与其他 owner 或正常会话互相复用，draining 返回 instance_draining，ended 后可新建。正常会话、其他 owner 的 supervisor 会话不占该名额；不写正常 claims，不支持订阅。
+请求结构与 `/sessions` 相同；服务端先校验 owner 的 enabled 名单，然后复用凭据门、日历邀请／群组证明与时间窗或即时在会证明。普通入会失败不会调用此入口。响应固定 `is_supervisor_session: true`（普通入口为 false），同 owner、同实例或同事件绑定（含改期）复用 waiting/running/paused，不与其他 owner 或正常会话互相复用，draining 返回 instance_draining，ended 后可新建。正常会话、其他 owner 的 supervisor 会话不占该名额；不写正常 claims，不支持订阅。
 
 `GET /supervisor/sessions?owner_open_id=...` 返回本人未结束 supervisor 会话，与 §3.1 相同结构；撤权后仍可查看。结束复用 §3.3，按 session_id 与 owner 校验，不要求当前仍在名单。
 
@@ -149,7 +149,7 @@
 ```
 
 - 时间窗：[now−30min, now+7d]，按 start 升序，至多 10 条；`meeting_no` 取自事件 `vchat.meeting_url`，无视频链接的事件为 `null`。循环日程按展开后的 occurrence 列出（v2.4，master 的第一场时间不再直接作为列表时间）。
-- `advisor_phase`（v2.23）：当前场次正常模式会参谋会话的 phase，`running`/`paused` 可订阅，`draining` 正在停止，`null` 表示尚未开启；Supervisor 会话不计入。匹配优先用 `instance_key`，跨账号事件 id 不同时回退到 `meeting_no + start_ts`。
+- `advisor_phase`（v2.23）：当前场次正常模式会参谋会话的 phase，`waiting` 等待绑定且不可订阅，`running`/`paused` 可订阅，`draining` 正在停止，`null` 表示尚未开启；Supervisor 会话不计入。匹配优先用 `instance_key`，跨账号事件 id 不同时回退到 `meeting_no + start_ts`。
 - 凭据缺失/失效 → 409 `authorization_required`（附 `authorize_url`，intent=`list:meetings`），与入会同门。
 - 只读，不建会话、不进模型上下文。
 
@@ -369,7 +369,7 @@ T39：返回全部本人未结束会话，包含两种模式；新增 boolean `i
      "url": "ws://server:8400/ingest", "token": "st-xxx", "mic": false}}]}
 ```
 
-- 会话集（v2）：该 open_id 名下全部**非 ended** 会话，按 `started_at` 倒序——`running`（含完整 `recorder_command_args`，可启动采集）；`paused`（`recorder_command_args` 为 `null`，GUI 展示"owner 离会暂停中"，**不自动重开**，恢复 running 后用户手动重新开始采集）；`draining`（`null`，仅展示）。args 组装复用建会逻辑（§2），白名单与 CONTRACT_RECORDER_STREAM 附录 A 一致。
+- 会话集（v2）：该 open_id 名下全部**非 ended** 会话，按 `started_at` 倒序——`waiting`（参数 null，等待目标会议绑定）；`running`（含完整 `recorder_command_args`，可启动采集）；`paused`（`recorder_command_args` 为 `null`，GUI 展示"owner 离会暂停中"，**不自动重开**，恢复 running 后用户手动重新开始采集）；`draining`（`null`，仅展示）。args 组装复用建会逻辑（§2），白名单与 CONTRACT_RECORDER_STREAM 附录 A 一致。
 - 鉴权：device_token 未知/不匹配 → 401 `bad_token`（GUI 引导重新登录）。
 - 红线：**响应不得含任何用户 OAuth 凭据**；流令牌 `st-xxx` 本就要下发 laptop 内存（仅由已登录客户端读取，不进入 Bot 卡片，见 §8.5）。
 
@@ -588,3 +588,5 @@ T39：原有 ended／真实音频条件不变，只增加 `is_supervisor_session
 切换预检或事务失败均保留源 waiting。成功 effect 同事务保存目标 session_id 与 previous_session（session_id/title/meeting_no）；提交后进程中断按 effect 重放，不重新上线已结束的目标。旧卡片不得结束/替换已 running 或场次已改变的源。按钮无需二次确认。自然语言仅在当前未过期快照能唯一定位源与目标时执行；多个候选让用户选择。正常模式失败不自动使用 supervisor；supervisor 切换仍检查当前 grant 和目标准入。
 
 旧客户端会忽略未知 waiting 行，但仅 running 获取采集参数的行为兼容：绑定后仍自动发现/开录；不要求本轮发布客户端。若新版客户端展示 waiting，应显示“等待进入目标会议”并禁用开始采集。等待期间不得缓存音频并在绑定后补传。
+
+`GET /sessions/{id}/status`（v2.24）追加 `meeting_instance_key`、`waiting_deadline_at`、`binding_alternatives`，Bot 的“当前状态”据此恢复等待选择卡片，即使首次通知未送达也可操作。

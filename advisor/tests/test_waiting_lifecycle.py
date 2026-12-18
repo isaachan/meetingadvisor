@@ -36,6 +36,10 @@ class WaitingLifecycleTests(unittest.TestCase):
         self.assertIsNone(self.result['recorder_command_args'])
         self.assertEqual(self.store.active_claim('A')['session_id'], self.sid)
         self.assertEqual(self.result['waiting_deadline_at'], 7300)
+        status = self.api.session_status(self.sid)
+        self.assertEqual(status['meeting_instance_key'], self.result['meeting_instance_key'])
+        self.assertEqual(status['waiting_deadline_at'], 7300)
+        self.assertEqual(status['binding_alternatives'], [])
         self.store.register_device('device', 'A', now=self.now)
         self.assertIsNone(self.api.gui_sessions('device')['sessions'][0]['recorder_command_args'])
         with self.assertRaisesRegex(StateError, 'not_found'):

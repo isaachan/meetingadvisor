@@ -16,3 +16,6 @@ python -m unittest discover -s integrations -v
 同时写入可选的 `INTEGRATION_BED_TRACE`，不再返回空字符串或临时 ack。
 `test_fake_im_bus.py` 验证匹配与诊断，`test_sm_states.py` 控制结束通知与下一条上线指令
 的交错时序，防止对话 revision 变化造成请求静默丢失（T72）。
+
+
+`test_waiting_binding.py`（T75）用真实 Bot、HTTP API、SessionSupervisor 与 ingest，控制飞书只读响应和 STT 边界：验证选 X/进入 Y 时拒绝推流且无字幕/模型输入、继续等待后进入 X 正常绑定、Y 结束不结束 X，以及显式切换 Y 创建独立上下文和 claim。持续上传静音时，已绑定 Y 的结束观测仍关闭流并释放占位。该用例纳入 full；smoke 保持快速黄金链路。

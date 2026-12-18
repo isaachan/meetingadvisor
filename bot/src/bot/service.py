@@ -102,7 +102,7 @@ class BotService:
         model=None,
         store=None,
         namespace="meeting-adviser",
-        poll_interval=1,
+        poll_interval: float = 1,
         outbox_limit=10,
         clock=time.time,
     ):
@@ -718,6 +718,7 @@ class BotService:
     def _session_status(self, task, sessions, *, end_action="end", title="当前状态",
                         include_subscriptions=True, actions=None, stop_confirm_text=STOP_CONFIRM_TEXT):
         items, targets = [], []
+        waiting_notice = None
         for session in sessions:
             status = self.advisor.session_status(session["session_id"])
             sid = session["session_id"]
@@ -739,6 +740,14 @@ class BotService:
                 if status["phase"] in ("waiting", "running", "paused")
                 else []
             )
+            mismatch_card = None
+            if status["phase"] == "waiting" and status.get("binding_alternatives"):
+                notice = {**session, **status, "alternatives": status["binding_alternatives"]}
+                mismatch_card = self._binding_mismatch_view(notice)
+                buttons = mismatch_card["actions"]
+                targets.extend(mismatch_card["interaction_snapshot"]["items"])
+                if len(sessions) == 1:
+                    waiting_notice = notice
             items.append(
                 {
                     "text": ("我上线的会议：" if include_subscriptions else "") + supervisor_mode.session_header(session)
@@ -750,6 +759,9 @@ class BotService:
                     "actions": buttons,
                 }
             )
+            if mismatch_card:
+                items[-1]["text"] += "\n" + mismatch_card["text"]
+                items.extend(mismatch_card["items"])
             targets.append(
                 {
                     "id": sid,
@@ -794,7 +806,7 @@ class BotService:
                 )
         return view(
             title, "" if items else "当前没有进行中的会参谋会话。", items=items, actions=actions
-        ), {"items": targets}
+        ), {"items": targets, **({"waiting_notice": waiting_notice} if waiting_notice else {})}
 
     def _subscriptions(self, task):
         rows = self.advisor.my_subscriptions(task["actor"]).get("subscriptions", [])

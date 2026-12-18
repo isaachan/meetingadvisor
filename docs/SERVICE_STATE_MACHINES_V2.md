@@ -12,7 +12,7 @@
 
 | 议题 | 对现有行为的影响 | 已确认口径或剩余待定点 |
 |---|---|---|
-| `started` 的入口、何时到 `running` | 当前建会即 recording；此前草案把会参谋运行与飞书开会混为一谈 | **已确认**：删除 `started`；建会成功即 `running`＝就绪/允许采集，飞书会议起止是另一维度，不能反向定义 `running` |
+| `started` 的入口、何时到 `running` | 当前建会即 recording；此前草案把会参谋运行与飞书开会混为一谈 | **已确认**：删除 `started`；T75 修订为日历创建先 waiting，可靠绑定并确认在会后才 running＝允许采集 |
 | 谁的离会触发 paused | 飞书角色 A/C 与 advisor owner 混淆会让同场组织者和 C 的离会互相干扰 | **已确认**：各自 session 唯一的 owner（按明确选择的模式创建）离会 → paused；该 owner 回来 → running。日历组织者不是该 session owner 时其进出**不影响** phase |
 | `drained` 是排空中还是已排空 | 原文笔误 | **已确认**：统一用现有 `draining → ended`；源状态 `drained` 保持原意 |
 | 飞书实时会议状态、成员进出从哪里来 | 当前只读日历事件/时间窗，不知道人员是否在会或会议已结束 | **后续优先验证**：主动查询能力见根目录 TODO.md T12；没查到 ≠ 确认离开/结束。此问题不阻塞本稿其余业务规则的决策 |
@@ -25,6 +25,8 @@
 | 谁拥有会话/谁审批/谁接收回答 | 飞书 Context 的小A/小C与会参谋 Context 的 session owner 是不同概念 | **已确认**：合资格 A/C 谁先成功建会谁是 advisor session owner，负责审批订阅、收默认回答、用自己的查询凭据；离会/回会规则也只针对这个 owner |
 
 上表标为「已确认」的是业务口径，不代表已验证飞书 API 或完成实现；其余「暂定」仍不能直接据此落地。
+
+> **2026-12-18 / T75**：会前上线改为 waiting，绑定目标会议且确认在会后才 running；无音频计时从首次激活开始，取代此前“提前建会 900 秒报废”的决定。
 
 ## 1. 各服务拥有的状态（避免混成一个大状态机）
 
@@ -39,11 +41,14 @@
 
 ## 2. Advisor session 生命周期
 
-目标态：`running ↔ paused → draining → ended`；`running` 也可直接进入 `draining`，`ended` 终态。小A/小C是飞书会议 Context 的角色：小A是日历组织者（即时会议为 VC 主持人），小C是受 admin 授权的邀请参与者、组织者，或即时会议中当前在会的 supervisor；**advisor session owner** 属于会参谋 Context，A/C 中谁先成功建会就由谁担任，之后归属不随飞书组织者加入而转移。C 是 owner 时，日历组织者不能另建同场 session，也不作为 C 的订阅者或接管采集/审批。飞书会议是否开始、owner 是否在会、GUI 是否录音是三个独立事实。会议尚未开始但 session 已就绪时，仍为 `running`，可以接收音频；即使实际没有可用语音，也不据此改变 phase。即时会议无日历事件，起止与 owner 在会状态只能来自 VC 观测；观测不可用时仍由 900 秒无音频兜底。
+目标态：`waiting → running ↔ paused → draining → ended`；`running` 也可直接进入 `draining`，`ended` 终态。小A/小C是飞书会议 Context 的角色：小A是日历组织者（即时会议为 VC 主持人），小C是受 admin 授权的邀请参与者、组织者，或即时会议中当前在会的 supervisor；**advisor session owner** 属于会参谋 Context，A/C 中谁先成功建会就由谁担任，之后归属不随飞书组织者加入而转移。C 是 owner 时，日历组织者不能另建同场 session，也不作为 C 的订阅者或接管采集/审批。飞书会议是否开始、owner 是否在会、GUI 是否录音是三个独立事实。T75 起，日历建会先 `waiting`，可靠绑定目标会议并确认在会后才 `running`、接收音频；即使实际没有可用语音，也不据此改变 phase。即时会议无日历事件，起止与 owner 在会状态只能来自 VC 观测；观测不可用时仍由 900 秒无音频兜底。
 
 ```mermaid
 stateDiagram-v2
-    [*] --> running: 按明确模式通过准入 / 建会成功
+    [*] --> waiting: 日历场次通过准入 / 创建会话
+    [*] --> running: 即时会议已证明在会 / 创建会话
+    waiting --> running: 可靠绑定目标会议且确认 owner 在会
+    waiting --> draining: 取消 / 可靠目标 ended / 等待窗口过期
     running --> paused: 确认 advisor session owner 离会
     paused --> running: 确认同一 owner 回会
     running --> draining: 会议结束 / 人工停止 / 900秒无上行
@@ -54,7 +59,7 @@ stateDiagram-v2
 
 | 当前 phase | 事件 | 目标 phase | 守卫 / 幂等 / 副作用（草案） |
 |---|---|---|---|
-| 无 | 合资格 A 或名单内 C 入会 | `running` | A 是日历组织者（即时会议为 VC 主持人）、C 在邀请名单（或本人是组织者；即时会议为名单内且当前在会）；校验 `meetingInstanceKey` 非 ended 唯一、用户当前归属唯一，原子抢占并写库，首位成功者是不可随意转移的 session owner；ended 历史不阻塞（v0.5） |
+| 无 | 合资格 A 或名单内 C 入会 | `waiting`（即时会议可 running） | A 是日历组织者（即时会议为 VC 主持人）、C 在邀请名单（或本人是组织者；即时会议为名单内且当前在会）；校验 `meetingInstanceKey` 非 ended 唯一、用户当前归属唯一，原子抢占并写库，首位成功者是不可随意转移的 session owner；ended 历史不阻塞（v0.5） |
 | `running` | 查询确认该 session owner 原先在会、现在离会 | `paused` | 不以组织者身份代替 owner；创建时未入会、在会未知、API 暂不可达/音频中断/GUI 停录均不算“离会”；音频与在途任务处置另议 |
 | `paused` | 查询确认**同一** session owner 回会 | `running` | 沿用同一 session、订阅与上下文；GUI 是否自动重启采集待定 |
 | `running/paused` | 连续 900 秒无上行音频 | `draining` | 与飞书会议是否已开始、GUI 曾否采集无关；空闲窗内停录再开同一 `running` session 可续用；900 秒结束当前 session，场次时间窗内可重新入会（v0.5） |
@@ -137,6 +142,7 @@ gateway 任务本身的 `queued → running → succeeded/failed/cancelled → e
 
 | 重要操作 | 超时边界 / 触发 | 到期后的确定动作 |
 |---|---|---|
+| 等待目标会议绑定（T75） | 持久化权威排期结束 + 30 分钟截止，仅 waiting 生效 | 等待上线过期 → draining → ended，释放占位；不把排期截止当作实际会议结束 |
 | 入会准入（日历/邀请名单/凭据） | 单次远程调用超时 + 整次建会预算 | 准入失败并明确可重试原因，**不创建或重复创建** session；重试仍受会议实例和用户占位唯一约束 |
 | 飞书会议/owner 在会查询 | 单次查询超时、快照最大可接受年龄 | 标为「未知」，不因查询失败伪造离会/回会/会议结束；后续有限退避再查（能力先由 T12 验证） |
 | GUI/recorder 接入与 STT 流 | 建连、单帧等待、停止/释放各有上限 | 当前源连接报错/释放、保留可追溯缺口；不得卡住其他会话或阻塞总排空截止时间 |

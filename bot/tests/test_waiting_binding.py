@@ -109,6 +109,14 @@ class WaitingBotTests(unittest.TestCase):
         self.deliver()
         self.assertEqual(self.store.context(self.scope)[1].get('navigation'), 'home')
 
+    def test_current_status_recovers_choices_even_if_notification_was_missed(self):
+        self.advisor.session_status = lambda sid: {**self.payload, 'phase': 'waiting',
+            'binding_alternatives': self.payload['alternatives']}
+        card, snapshot = self.bot._session_status({'actor': 'A'}, [self.payload])
+        self.assertEqual([a['action'] for a in card['items'][0]['actions']],
+                         ['switch_waiting', 'keep_waiting', 'cancel_waiting'])
+        self.assertEqual(snapshot['waiting_notice']['session_id'], 's-X')
+
     def test_delayed_mismatch_notification_is_discarded_after_activation(self):
         self.advisor.session_status = lambda sid: {'phase': 'running'}
         self.bot._deliver_notification({'uuid': 'stale', 'recipient': 'A',
