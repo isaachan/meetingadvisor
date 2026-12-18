@@ -67,6 +67,21 @@ python3 studies/meeting-events/probe_participant_list.py 123456789 \
 
 ## 输出与判读
 
+### 换 token 时出现 URLError
+
+这发生在 OAuth 阶段，尚未请求 `participant_list`，不能据此判断 API 权限。探针会显示底层异常类型；证书错误会额外显示 `verify_code / verify_message`。
+
+2026-12-18 本机复现：默认 `python3`（Python.org 3.11）访问飞书时报 `SSLCertVerificationError: self-signed certificate in certificate chain`；项目 `.venv-local/bin/python` 的 CA 信任库可正常验证同一域名。遇到相同原因，先使用项目解释器重跑并重新完成 OAuth：
+
+```bash
+source studies/meeting-events/local.env
+.venv-local/bin/python studies/meeting-events/probe_participant_list.py 123456789
+```
+
+若该解释器仍报证书错误，需检查它的可信 CA 配置（或将 `SSL_CERT_FILE` 指向组织提供的可信证书包）。这里不关闭 TLS 校验，也不自动重试可能已经消费授权码的换 token 请求。
+
+### JSON 结果
+
 标准输出为逐行 JSON，错误也保留结构：
 
 - `context`：身份、实验标签、请求／实际 scope；不输出凭据。

@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 import secrets
+import ssl
 import sys
 import time
 from urllib import error, parse, request
@@ -22,6 +23,21 @@ SCOPE = 'vc:meeting.meetingevent:read'
 
 class AuthError(RuntimeError):
     pass
+
+
+def network_diagnostic(exc):
+    """Expose the transport cause without dumping request URLs or credentials."""
+    reason = exc.reason if isinstance(exc, error.URLError) else exc
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return (f'TLS 证书校验失败（{type(reason).__name__}，'
+                f'verify_code={getattr(reason, "verify_code", None)}，'
+                f'verify_message={getattr(reason, "verify_message", "unknown")}）；'
+                '检查当前 Python 的 CA 信任库／SSL_CERT_FILE；'
+                '可先用项目 .venv-local/bin/python 重跑')
+    detail = f'{type(exc).__name__}，reason_type={type(reason).__name__}'
+    if isinstance(reason, OSError):
+        detail += f'，errno={reason.errno}'
+    return detail
 
 
 def parse_token_response(result, *, scope=SCOPE):
@@ -58,7 +74,7 @@ def exchange_credentials(code, verifier, redirect, app_id, app_secret, *, scope=
             reason = ''
         raise AuthError(f'换 token 失败：HTTP {exc.code}{("，" + str(reason)[:200]) if reason else ""}') from None
     except (error.URLError, OSError, ValueError) as exc:
-        raise AuthError(f'换 token 请求失败：{type(exc).__name__}') from None
+        raise AuthError(f'换 token 请求失败：{network_diagnostic(exc)}') from None
     return {'access_token': parse_token_response(result, scope=scope),
             'granted_scopes': (result.get('scope') or '').split()}
 

@@ -9,7 +9,7 @@ import time
 from urllib import error, parse, request
 
 from poll import API
-from poll_user import SCOPE, authorize_credentials
+from poll_user import SCOPE, authorize_credentials, network_diagnostic
 
 
 TARGET = '/vc/v1/participant_list'
@@ -52,7 +52,7 @@ def fetch(endpoint, token, query=None, *, body=None):
     except error.HTTPError as exc:
         response = exc  # Permission evidence also lives in non-2xx responses.
     except (error.URLError, OSError) as exc:
-        raise RuntimeError(f'{endpoint}: transport error ({type(exc).__name__})') from None
+        raise RuntimeError(f'{endpoint}: transport error ({network_diagnostic(exc)})') from None
     try:
         with response:
             status = response.code

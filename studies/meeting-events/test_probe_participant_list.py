@@ -2,15 +2,41 @@ import contextlib
 from email.message import Message
 import io
 import json
+import socket
+import ssl
 import unittest
 from unittest.mock import patch
 from urllib import error
 
 import probe_participant_list as probe
-from poll_user import SCOPE, authorize, exchange_credentials
+from poll_user import SCOPE, authorize, exchange_credentials, network_diagnostic
 
 
 class ParticipantListProbeTest(unittest.TestCase):
+    def test_token_exchange_explains_tls_cause_without_dumping_credentials(self):
+        reason = ssl.SSLCertVerificationError(1, 'private-request-url')
+        reason.verify_code = 19
+        reason.verify_message = 'self-signed certificate in certificate chain'
+        with patch('poll_user.request.urlopen', side_effect=error.URLError(reason)):
+            with self.assertRaisesRegex(RuntimeError, 'TLS 证书校验失败') as caught:
+                exchange_credentials('private-code', 'private-verifier',
+                                     'http://127.0.0.1/callback', 'app', 'private-secret')
+        message = str(caught.exception)
+        self.assertIn('verify_code=19', message)
+        self.assertIn('self-signed certificate in certificate chain', message)
+        self.assertIn('.venv-local/bin/python', message)
+        self.assertNotIn('private-', message)
+
+    def test_target_network_error_also_explains_tls_cause(self):
+        reason = ssl.SSLCertVerificationError(1, 'certificate verify failed')
+        with patch.object(probe.request, 'urlopen', side_effect=error.URLError(reason)):
+            with self.assertRaisesRegex(RuntimeError, 'participant_list.*TLS 证书校验失败'):
+                probe.fetch(probe.TARGET, 'secret')
+        diagnostic = network_diagnostic(error.URLError(socket.gaierror(-2, 'private-address')))
+        self.assertIn('gaierror', diagnostic)
+        self.assertIn('errno=-2', diagnostic)
+        self.assertNotIn('private-address', diagnostic)
+
     def test_http_denial_retains_scope_evidence(self):
         body = {'code': 99991672, 'msg': 'Access denied',
                 'error': {'permission_violations': [{'scope': 'required:scope'}]}}
