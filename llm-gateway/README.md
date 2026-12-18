@@ -41,12 +41,13 @@ python3 -m venv .venv
 POST /v1/inference-jobs                  提交（幂等：同 request_id 同 content_hash 返回原任务）
 GET  /v1/inference-jobs/{request_id}     查询状态与结果（终态保留 24h 后过期清理）
 POST /v1/inference-jobs/{request_id}/cancel
-GET  /healthz
+GET  /healthz                            存活探针（进程存活即 200）
+GET  /readyz                             就绪探针（worker 全死/调度器停止返回 503）
 ```
 
 任务响应与结果中的 `timings` 携带阶段耗时观测(定义见 [性能观测方案](../docs/plans/LLM_GATEWAY_PERFORMANCE_MEASUREMENT.md)):`execution_ms`、`process_start_ms`、`verify_{config,agent,mcp,provider,tool}_ms`、`session_prepare_ms`、`prompt_submit_ms`、`prompt_visible_ms`、`decision_wait_ms`、`reply_validate_ms`、`tool_calls[]`(名称/状态/耗时/来源)、资源采样(`peak_rss_kb` 等)与 `failed_stage`/`attempts`;`diagnostics.opencode_trace` 记录 OpenCode 消息和工具状态的无正文轮询时间线。NSDP 工具调用另有 `tool_calls[]` 中的 `cache_hit`、`cache_age_ms`、`cache_wait_ms`、`auth_ms`、`noam_ms`，以及 `diagnostics.nsdp_stages[]` 中的 MCP/auth/cache/noam 分段事件。终态响应另有 `finished_at`(ISO 时间)。gateway 日志按 `timing_event: {json}` 行输出阶段与任务汇总事件(带 `request_id`,可关联 `session_id`)。
 
-默认限额：全局并发 4、队列 64、期限上限 120s、载荷 2 MiB、保留 24h；均可由启动参数覆盖。
+默认限额：全局并发 4、队列 64、期限上限 120s、载荷 2 MiB、保留 24h；均可由启动参数覆盖。运行期每 600s 回收超过 `--running-lease-seconds`（默认 1800s）仍为 `running` 的任务，标记为 `failed(backend_unavailable)` 供客户端按原 `request_id` 重提。
 
 ## 开发与测试
 

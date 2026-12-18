@@ -5,7 +5,7 @@
 - 来源：Uncle Bob Review 反馈 A1（2026-12-10）。
 - 模块：`llm-gateway`。
 - 性质：已复现的可靠性 bug（非性能、非契约变更）。
-- 状态：立项，方案待实施。
+- 状态：已实施（2026-12-18 本地完成，未部署）。
 
 ## 1. 问题陈述
 
@@ -100,3 +100,11 @@
 2. `finish` 异常不再穿透 `_execute()`；卡住任务有明确回收路径。
 3. `/readyz` 能反映 worker 全死的实际状态，`/healthz` 语义不变。
 4. 全部测试通过（含 integration），ruff / pyright 通过。
+
+## 7. 实施记录（2026-12-18）
+
+- 存储层：新增 `RecoverableStorageError`；`_writing()` 将 `sqlite3.OperationalError` 归一为可恢复错误，其余 `sqlite3.Error` 为致命错误；`next_queued()` 的查询与 claim 合并进单一 `_writing()` 事务；新增 `recover_stale_running(lease_seconds=...)`，超过租期的 `running` 标记为 `failed/backend_unavailable`。
+- 调度器：`_worker()` 对可恢复错误做 0.05s→1s 有界指数退避，对致命错误记录日志并停止 worker；新增 `_finish()` 对落库做 3 次有界重试，耗尽后保留 `running` 交租期回收；`alive_workers()` / `healthy()` 暴露 worker 存活状态。
+- 运行期：`serve` 新增 `--running-lease-seconds`（默认 1800s），现有 600s sweeper 每轮先回收过期 `running` 任务。
+- readiness：新增 `/readyz`，worker 全死或调度器停止返回 503；`/healthz` 维持 liveness 语义；只读任务查询进程（无 scheduler）视为 ready。
+- 验证：`llm-gateway` 110 项单测通过（skip 5），ruff / pyright 通过，smoke 14 项通过。新增故障注入用例覆盖 `next_queued` 瞬时失败后任务仍完成、`finish` 重试成功、`finish` 重试耗尽保留 `running` 并可被租期回收、致命错误停止 worker、`/readyz` 随 worker 存活变化。
