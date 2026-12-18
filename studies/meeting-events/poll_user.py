@@ -24,24 +24,25 @@ class AuthError(RuntimeError):
     pass
 
 
-def parse_token_response(result):
+def parse_token_response(result, *, scope=SCOPE):
     """authen v2 puts access_token/scope at the top level, not under data."""
     token = result.get('access_token') if isinstance(result, dict) else None
     if not isinstance(token, str) or not token:
         keys = sorted(result) if isinstance(result, dict) else 'not a dict'
         raise AuthError(f'换 token 失败：响应无 access_token（keys: {keys}）')
     granted = (result.get('scope') or '').split()
-    if SCOPE not in granted:
-        print(f'警告：授权 scope 不含 {SCOPE}（实际：{granted or "<空>"}）。'
+    missing = sorted(set(scope.split()) - set(granted))
+    if missing:
+        print(f'警告：授权 scope 缺少 {missing}（实际：{granted or "<空>"}）。'
               '需在应用开通该用户身份权限并发布后重新授权。', file=sys.stderr)
     return token
 
 
-def exchange(code, verifier, redirect, app_id, app_secret):
+def exchange_credentials(code, verifier, redirect, app_id, app_secret, *, scope=SCOPE):
     payload = json.dumps({
         'grant_type': 'authorization_code', 'client_id': app_id,
         'client_secret': app_secret, 'code': code, 'redirect_uri': redirect,
-        'code_verifier': verifier, 'scope': SCOPE,
+        'code_verifier': verifier, 'scope': scope,
     }).encode()
     req = request.Request(TOKEN, data=payload, headers={
         'Content-Type': 'application/json; charset=utf-8', 'Accept': 'application/json',
@@ -58,10 +59,11 @@ def exchange(code, verifier, redirect, app_id, app_secret):
         raise AuthError(f'换 token 失败：HTTP {exc.code}{("，" + str(reason)[:200]) if reason else ""}') from None
     except (error.URLError, OSError, ValueError) as exc:
         raise AuthError(f'换 token 请求失败：{type(exc).__name__}') from None
-    return parse_token_response(result)
+    return {'access_token': parse_token_response(result, scope=scope),
+            'granted_scopes': (result.get('scope') or '').split()}
 
 
-def authorize(app_id, app_secret, port):
+def authorize_credentials(app_id, app_secret, port, *, scope=SCOPE):
     """One-shot local PKCE login; token stays in memory only."""
     redirect = f'http://127.0.0.1:{port}/callback'
     verifier = secrets.token_urlsafe(48)
@@ -69,17 +71,18 @@ def authorize(app_id, app_secret, port):
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
     login_url = AUTHORIZE + '?' + parse.urlencode({
         'client_id': app_id, 'response_type': 'code', 'redirect_uri': redirect,
-        'scope': SCOPE, 'state': state, 'code_challenge': challenge,
+        'scope': scope, 'state': state, 'code_challenge': challenge,
         'code_challenge_method': 'S256', 'prompt': 'consent',
     })
-    outcome = {'code': None}
+    outcome: dict[str, str | None] = {'code': None}
 
     class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *_args):
+        def log_message(self, format, *args):
             pass
 
         def do_GET(self):
             valid = False
+            codes = []
             if self.headers.get('Host') == f'127.0.0.1:{port}' and len(self.path) < 8192:
                 parts = parse.urlsplit(self.path)
                 if parts.path == '/callback':
@@ -104,14 +107,20 @@ def authorize(app_id, app_secret, port):
 
     with HTTPServer(('127.0.0.1', port), Handler) as server:
         server.timeout = 1
-        print(f'请在浏览器打开以下链接，用参加会议的飞书账号授权（10 分钟内有效）：\n{login_url}',
+        print(f'请在浏览器打开以下链接，用本次测试的飞书账号授权（10 分钟内有效）：\n{login_url}',
               file=sys.stderr, flush=True)
         deadline = time.monotonic() + 600
         while outcome['code'] is None and time.monotonic() < deadline:
             server.handle_request()
     if outcome['code'] is None:
         raise AuthError('用户授权超时')
-    return exchange(outcome['code'], verifier, redirect, app_id, app_secret)
+    return exchange_credentials(outcome['code'], verifier, redirect, app_id, app_secret,
+                                scope=scope)
+
+
+def authorize(app_id, app_secret, port):
+    """Keep the original token-only interface for existing meeting probes."""
+    return authorize_credentials(app_id, app_secret, port)['access_token']
 
 
 def active_ids(meeting_no, token):
