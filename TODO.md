@@ -1,5 +1,7 @@
 # 待办
 
+- [x] **T73 · Bot 对话、按钮与会议操作日志**（2026-12-18 本地完成，未部署）：prod `bot.log` 新增 INFO 级可检索记录。用户文本／原生菜单／卡片按钮（含 action、arguments、卡片与事件 id、重复点击和拒绝原因）、Bot 回复（标题、正文、会议条目、页脚）、会议写操作（action、会议号、可见目标标题、instance_key、session_id、request_no、operation_id）以及 advisor outbox 建议投递均落日志；`actor`/`message_id`/`event_id` 作为 JSON 字段注入。会议密码、链接 `pwd=`、授权链接、按钮 URL、token 与凭据不落日志；日志走现有 `meeting_shared.jsonlog`，无需新增配置或迁移。新增 9 项回归；Bot 129 项、Ruff／Pyright 与 smoke 14 项（10.66s）通过。文档更新 [LOGGING](docs/plans/LOGGING.md) §3.2 与 bot README。重构检查：复用现有 `jsonlog` 上下文与 `_dispatch` 入口，仅增加只读查询与日志辅助，无依赖、配置或 schema 变更。
+
 - [x] **T72 · 修复 Bot 上下文更新导致上线请求静默丢失**（2026-12-16 本地完成，未部署）：业务通知递增 revision 与下一条自然语言指令交错时，请求被标记 stale 且没有执行或回复。任务拆分：
   - [x] **T72.1 · 产品修复与竞态回归**（2026-12-16 本地完成，未部署）：业务通知导致上下文冲突后原任务保持 running，原子检查是否被新按钮／菜单取代并重新读取上下文，最多解析 3 次；耗尽后明确回复且不执行操作。保留按钮／菜单取消旧指令的行为，无 schema 变更。新增通知／上线交错、最新目标、持续冲突与菜单取消回归及真实 TestBed 确定性交错测试；Bot 120 项、state matrix 5 项、Ruff／Pyright 与 smoke 14 项（8.28s）通过。重构检查：重试仅发生在业务操作提交前，沿用原 task／operation 幂等标识，暂不扩大重构。
   - [x] **T72.2 · 测试等待与诊断**（2026-12-16）：`user_says` 按 message_id／操作通知 delivery_id 匹配本次结果，跳过临时 ack 与其他请求的迟到消息；超时直接断言并记录 task／operation／notification 状态及消息标识和标题，真实 TestBed 停止轮询时已验证诊断可用。新增 helper 单测 6 项通过；integration Ruff、新增 helper 单测 Pyright 通过，原 integration 文件独立 Pyright 检查的既有问题保持原状；smoke 14 项通过（8.58s），full 58 项全绿（227.09s，含 state matrix 5 项）。连续 24 轮上线／结束全通过，stale 任务及 active claim 均为 0。更新集成测试说明；重构检查：诊断通过可选回调读取现有控制表，无新增产品接口或数据库结构，不扩大重构范围。

@@ -61,6 +61,9 @@ GUI 客户端不在上述服务面内：它只在用户机器上写本地滚动�
 | llm-gateway | HTTP 处理线程（`/v1/inference-jobs*`、`/v1/context-sessions`） | `request_id` `session_id` |
 | stt-server | 连接任务 | 文本兜底（`source_id=<sid>:<source>`） |
 | bot | `poll_once` 每条 outbox / notification 行 | `session_id` |
+| bot | `handle_message` / `handle_menu` / `handle_card` | `actor`，并带 `message_id` 或 `event_id` |
+| bot | `_send` 每次回复 | `actor` |
+| bot | `_dispatch` 每次会议写操作 | `actor` |
 
 ### 3.1 会议绑定／状态观测排障（T70）
 
@@ -80,6 +83,34 @@ GUI 客户端不在上述服务面内：它只在用户机器上写本地滚动�
 | `bound` / `observed` / `bound_meeting_number_mismatch` | 首次绑定成功、已绑定会议的后续观测、已绑定 ID 返回了不符的会议号；成功记录也包含 owner 状态、会议状态、观测是否被采纳及迁移后的 phase，可追踪恢复与 stale 观测 |
 
 相同 session 的相同诊断首次立即记录，此后每 300 秒重复；原因或证据变化（包括恢复）立即记录。`suppressed` 是上一条已记录结果之后被抑制的相同轮询次数。候选与冲突 session 摘要最多各 10 条，超过时带截断标识和完整计数；限频缓存最多保留 1024 个 session。限频不影响实际轮询，unknown 仍不触发状态迁移。
+
+### 3.2 Bot 对话、按钮与会议操作（T73）
+
+`bot.log` 以 INFO 记录用户输入、Bot 回复和会议写操作，便于在 OpenObserve 按 `service='bot'` 追溯一次交互。`actor`、`message_id`、`event_id` 同时作为 JSON 字段写入。
+
+| `message` 前缀 | 触发点 | 关键字段 |
+|---|---|---|
+| `bot user message:` | 收到私聊/群聊文本 | `actor` `message_id` `chat_type` `text` |
+| `bot user menu:` | 机器人原生菜单 | `actor` `event_id` `action` |
+| `bot user button:` | 卡片按钮回调（含重复点击） | `actor` `event_id` `action` `arguments` `card` |
+| `bot button rejected:` | 卡片不属于本人、过期或 token 无效 | `actor` `event_id` `reason` |
+| `bot reply:` | 主动回复、通知和操作结果 | `actor` `kind` `message_id` `title` `text` |
+| `bot operation:` | 上线／下线／订阅／审批等写操作入队 | `actor` `action` `meeting_no` `target` `instance_key` `session_id` `request_no` `operation_id` |
+| `bot delivery:` | advisor outbox 的会议建议投递 | `actor` `kind` `meeting_no` `text`（外层另有 `session_id`） |
+
+`arguments` 中的密码字段和文本中的会议链接 `pwd` 查询参数替换为 `***`；授权链接、卡片按钮 URL、token 和凭据不写入日志。`text` 为卡片标题、正文、各会议条目与页脚的拼接，不含按钮 URL；超长回复会完整记录，检索时可按 `message_id` 或 `operation_id` 关联。
+
+查询示例：
+
+```sql
+-- 某用户最近一轮对话
+SELECT _timestamp, message FROM app_logs
+WHERE service = 'bot' AND actor = 'ou_…' ORDER BY _timestamp DESC LIMIT 100
+
+-- 某次会议上的按钮与写操作
+SELECT _timestamp, message FROM app_logs
+WHERE service = 'bot' AND str_match(message, 'meeting_no=123456789') ORDER BY _timestamp
+```
 
 ## 4. 安装手册（服务器不能访问 GitHub Release）
 

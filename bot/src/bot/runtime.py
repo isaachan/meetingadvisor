@@ -338,6 +338,14 @@ class DialogueStore:
             ).fetchone()
             return dict(row) if row else None
 
+    def button_action(self, card_id, token):
+        """Resolved button action for logging; validation stays in accept_button."""
+        with self.lock:
+            row = self.db.execute(
+                "SELECT actions FROM cards WHERE card_id=?", (card_id,)
+            ).fetchone()
+        return json.loads(row["actions"]).get(token) if row else None
+
     def set_snapshot(self, scope, revision, snapshot, *, expected_snapshot=None):
         with self.lock:
             if expected_snapshot is not None:

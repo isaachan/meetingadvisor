@@ -43,6 +43,8 @@ bot serve --advisor-url http://127.0.0.1:8380 --database ../data/bot/dialogue.sq
 
 对话模型调用遇到瞬时失败（超时、连接失败、HTTP 408/425/429/5xx）会自动重试一次，间隔 1 秒；仍失败时回到首页 D，并写入 `model_unavailable:<reason>` 任务行，`bot.log` 记录 `reason`/`status`。配置类错误（其它 4xx、响应不合法）不重试。
 
+`bot.log` 另以 INFO 记录用户文本、菜单/按钮选择、Bot 回复和会议写操作：用户行带 `actor`/`message_id`/`event_id`，写操作行带 `action`/`meeting_no`/`target`/`instance_key`/`session_id`/`request_no`/`operation_id`。会议密码与链接中的 `pwd=` 替换为 `***`，授权链接、按钮 URL、token 和凭据不写日志。字段与查询示例见 [日志平台](../docs/plans/LOGGING.md#32-bot-对话按钮与会议操作t73)。
+
 ```bash
 ruff check src tests
 pyright

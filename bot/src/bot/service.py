@@ -3,6 +3,7 @@
 import datetime
 import json
 import logging
+import re
 import threading
 import time
 from uuid import NAMESPACE_URL, uuid5
@@ -20,6 +21,23 @@ from .runtime import DialogueStore, ExpiredAction
 from . import supervisor_mode
 
 LOG = logging.getLogger(__name__)
+_URL_PASSWORD = re.compile(r"(?i)([?&]pwd=)[^&\s]+")
+
+
+def redact_secrets(value):
+    """Remove meeting passwords from log-bound text and button arguments."""
+    if isinstance(value, str):
+        return _URL_PASSWORD.sub(r"\1***", value)
+    if isinstance(value, dict):
+        return {
+            key: "***" if str(key).lower() == "password" else redact_secrets(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [redact_secrets(item) for item in value]
+    return value
+
+
 PHASES = {
     "running": "进行中",
     "paused": "已暂停",
@@ -113,6 +131,9 @@ class BotService:
             or len(text.encode()) > 12000
         ):
             return
+        with log_context(actor=sender_open_id, message_id=message_id):
+            LOG.info("bot user message: actor=%s kind=text chat_type=%s text=%s",
+                     sender_open_id, chat_type, redact_secrets(text))
         if chat_type != "p2p":
             self._send(
                 plain("会参谋", "请在与机器人的私聊中管理会议和订阅。"),
@@ -133,15 +154,30 @@ class BotService:
     def handle_menu(self, operator, event_key, event_id, *, tenant=""):
         if not operator or not event_id or event_key not in {"meetings", "status", "credentials", "home"}:
             return
+        with log_context(actor=operator, event_id=event_id):
+            LOG.info("bot user menu: actor=%s event_id=%s action=%s",
+                     operator, event_id, event_key)
         self.store.enqueue("menu:" + event_id, self.scope(operator, tenant), operator,
                            "", "menu", {"action": event_key, "arguments": {}}, invalidate=True)
 
     def handle_card(self, operator, value, event_id):
+        identifier = value.get("card_id", "") if isinstance(value, dict) else ""
+        token = value.get("token", "") if isinstance(value, dict) else ""
+        pressed = self.store.button_action(identifier, token) if identifier else None
+        with log_context(actor=operator, event_id=event_id):
+            LOG.info(
+                "bot user button: actor=%s event_id=%s action=%s arguments=%s card=%s",
+                operator,
+                event_id,
+                (pressed or {}).get("action", ""),
+                redact_secrets((pressed or {}).get("arguments", {})),
+                identifier,
+            )
         try:
             if not isinstance(value, dict) or not event_id:
                 raise ExpiredAction("按钮无效，请刷新列表。")
             inserted = self.store.accept_button(
-                operator, value.get("card_id"), value.get("token"), event_id
+                operator, identifier, token, event_id
             )
             return {
                 "type": "info",
@@ -150,6 +186,9 @@ class BotService:
                 else "正在处理或已完成，无需重复点击。",
             }
         except ExpiredAction as exc:
+            with log_context(actor=operator, event_id=event_id):
+                LOG.info("bot button rejected: actor=%s event_id=%s reason=%s",
+                         operator, event_id, exc)
             # Deterministic recovery task; the callback itself performs no network I/O.
             self.store.enqueue(
                 "expired:" + event_id,
@@ -163,23 +202,45 @@ class BotService:
 
     def _send(self, content, actor, scope, *, reply_to="", delivery_id=""):
         if content.get("plain"):
+            kind = "text"
             identifier = ""
             message = OutboundMessage(
                 plain_text(content), "text", delivery_id=delivery_id
             )
         else:
+            kind = "card"
             identifier = self.store.save_card(scope, actor, content)
             message = OutboundMessage.from_view(content, delivery_id=delivery_id)
         if self.transport is None:
             raise RuntimeError("no IM transport")
-        mid = (
-            self.transport.send_reply(reply_to, message)
-            if reply_to
-            else self.transport.send_dm(actor, message)
-        )
+        with log_context(actor=actor):
+            mid = (
+                self.transport.send_reply(reply_to, message)
+                if reply_to
+                else self.transport.send_dm(actor, message)
+            )
+            title, text = self._conversation_text(content)
+            LOG.info(
+                "bot reply: actor=%s kind=%s message_id=%s title=%s text=%s",
+                actor,
+                kind,
+                mid,
+                title,
+                redact_secrets(text),
+            )
         if identifier:
             self.store.bind_message(identifier, mid)
         return mid
+
+    @staticmethod
+    def _conversation_text(content):
+        """User-visible reply summary; never includes action URLs or tokens."""
+        title = content.get("title", "")
+        parts = [content.get("text", "")]
+        parts.extend(item.get("text", "") for item in content.get("items", []))
+        if content.get("footer"):
+            parts.append(content["footer"])
+        return title, "\n".join(part for part in parts if part)
 
     def _plan(self, task, text, history, snapshot, now):
         assert self.model is not None
@@ -239,7 +300,7 @@ class BotService:
                         return True
             else:
                 card, new_snapshot = self._dispatch(
-                    task, value["action"], value.get("arguments", {})
+                    task, value["action"], value.get("arguments", {}), snapshot
                 )
             if new_snapshot is not None:
                 self.store.set_snapshot(scope, revision, new_snapshot)
@@ -281,7 +342,7 @@ class BotService:
                   "授权中心": "credentials", "开通会参谋": "credentials",
                   "开始": "home", "帮助": "home", "你好": "home"}.get(text.strip())
         if direct:
-            return self._dispatch(task, direct, {})
+            return self._dispatch(task, direct, {}, snapshot)
         if self.model is None:
             return onboarding.home(configured), {"items": []}
         now = datetime.datetime.fromtimestamp(self.clock(), ZoneInfo("Asia/Shanghai")).isoformat()
@@ -316,7 +377,7 @@ class BotService:
             return self._credentials(task)
         if name in ("meetings", "status", "subscriptions", supervisor_mode.STATUS):
             return self._dispatch(
-                task, name, {"filters": intent.filters} if name == "meetings" else {}
+                task, name, {"filters": intent.filters} if name == "meetings" else {}, snapshot
             )
         items = snapshot.get("items", [])
         target = next((i for i in items if i["id"] == intent.target_id), None)
@@ -339,7 +400,7 @@ class BotService:
             arguments = target.get("arguments") or {}
             if isinstance(arguments, dict) and name in arguments:
                 arguments = arguments[name]
-            return self._dispatch(task, name, arguments)
+            return self._dispatch(task, name, arguments, snapshot)
         if reference is not None:
             if name not in REFERENCE_ACTIONS:
                 return plain("请选择会议", "请从会议列表选择要操作的场次。"), None
@@ -350,7 +411,7 @@ class BotService:
                 targets = [s for s in getter(task["actor"]).get("sessions", [])
                            if s["meeting_no"] == no and s["phase"] in ("running", "paused")]
                 if len(targets) == 1:
-                    return self._dispatch(task, name, {"session_id": targets[0]["session_id"]})
+                    return self._dispatch(task, name, {"session_id": targets[0]["session_id"]}, snapshot)
                 return (supervisor_mode.sessions(self, task) if name == supervisor_mode.END
                         else self._status(task))
             return self._dispatch(
@@ -360,6 +421,7 @@ class BotService:
                     "meeting_no": no,
                     **({"password": password} if name in ("join", supervisor_mode.JOIN) else {}),
                 },
+                snapshot,
             )
         # Never pick the newest request or guess a target from a stale/missing snapshot.
         if name == supervisor_mode.JOIN:
@@ -393,7 +455,7 @@ class BotService:
                 return None
         return None
 
-    def _dispatch(self, task, name, args):
+    def _dispatch(self, task, name, args, snapshot=None):
         if name in {"join", "subscribe", supervisor_mode.JOIN, "meetings", supervisor_mode.MEETINGS}:
             configured = self.advisor.credential_status(task["actor"])
             if not onboarding.ready(configured):
@@ -401,6 +463,20 @@ class BotService:
         if name in WRITES:
             operation_id = str(uuid5(NAMESPACE_URL, "bot-operation:" + task["task_id"]))
             self.store.remember_operation(operation_id, task)
+            meeting_no, target_label = self._operation_target(args, snapshot)
+            with log_context(actor=task["actor"]):
+                LOG.info(
+                    "bot operation: actor=%s action=%s meeting_no=%s target=%s "
+                    "instance_key=%s session_id=%s request_no=%s operation_id=%s",
+                    task["actor"],
+                    name,
+                    meeting_no,
+                    target_label,
+                    args.get("instance_key", ""),
+                    args.get("session_id", ""),
+                    args.get("request_no", ""),
+                    operation_id,
+                )
             accepted = self.advisor.enqueue_operation(
                 operation_id, task["actor"], name, args
             )
@@ -433,6 +509,41 @@ class BotService:
             configured = self.advisor.credential_status(task["actor"])
             return (onboarding.home(configured), {"items": []}) if onboarding.ready(configured) else self._credentials(task)
         return self._home(task)
+
+    @staticmethod
+    def _operation_target(args, snapshot):
+        """Best-effort meeting number/label from the visible snapshot.
+
+        Logging must not add advisor calls or fail an operation; when the
+        snapshot cannot disambiguate, the raw operation identifiers still
+        identify the target.
+        """
+        meeting_no = str(args.get("meeting_no") or "")
+        session_id = str(args.get("session_id") or "")
+        request_no = args.get("request_no")
+        for item in (snapshot or {}).get("items", []):
+            arguments = [item.get("arguments") or {}]
+            if isinstance(arguments[0], dict):
+                arguments.extend(v for v in arguments[0].values() if isinstance(v, dict))
+            number = item.get("meeting_no") or next(
+                (a.get("meeting_no") for a in arguments if a.get("meeting_no")), ""
+            )
+            matched = (
+                (session_id and (
+                    item.get("id") == session_id
+                    or any(a.get("session_id") == session_id for a in arguments)
+                ))
+                or (request_no is not None and (
+                    item.get("id") == f"subscription:{request_no}"
+                    or any(a.get("request_no") == request_no for a in arguments)
+                ))
+                or (meeting_no and str(number or "") == meeting_no)
+            )
+            if matched:
+                return meeting_no or str(number or ""), normalize_meeting_title(
+                    item.get("label", "")
+                )
+        return meeting_no, ""
 
     def _home(self, task):
         return onboarding.home(self.advisor.credential_status(task["actor"])), {"items": []}
@@ -846,12 +957,20 @@ class BotService:
             )
         try:
             self.advisor.outbox_result(row["uuid"], "sending")
-            self.transport.send_dm(
-                row["recipient_open_id"],
-                OutboundMessage(
-                    text, payload.get("format", "text"), delivery_id=row["uuid"]
-                ),
-            )
+            with log_context(actor=row["recipient_open_id"]):
+                self.transport.send_dm(
+                    row["recipient_open_id"],
+                    OutboundMessage(
+                        text, payload.get("format", "text"), delivery_id=row["uuid"]
+                    ),
+                )
+                LOG.info(
+                    "bot delivery: actor=%s kind=%s meeting_no=%s text=%s",
+                    row["recipient_open_id"],
+                    row.get("kind", ""),
+                    row.get("meeting_no", ""),
+                    redact_secrets(text),
+                )
         except Exception:
             self.advisor.outbox_result(
                 row["uuid"], "uncertain", error="delivery_unknown"
