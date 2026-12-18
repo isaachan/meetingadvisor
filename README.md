@@ -105,9 +105,11 @@
 ├── data/             # 运行时数据（local / prod / prompt-studio，不入库）
 ├── release-notes/    # 逐次发布的发布说明（release-YYYY.MM.DD-HHMM.md）
 ├── docs/             # 设计、契约与计划文档（见下）
-├── TODO.md           # 任务台账（所有工作的唯一出处）
+├── TODO.md           # 未完成任务台账（新增工作先在此登记）
 └── AGENTS.md         # 仓库协作规范（任务划分、提交、只读环境约束等）
 ```
+
+任务跟踪：[TODO.md](TODO.md) 保留未完成任务，新增工作先登记到该文件；截至 2026-12-18 已勾选的任务移至 [历史任务归档](docs/HISTORICAL_TODO_2026_12_18.md)。归档保留原任务编号、完成记录及未部署／待验收说明。
 
 > laptop 端客户端代码不在本仓库。本仓 `docs/contracts/` 是权威开发契约；标准实现在 [meetingadvisor-client](https://github.com/isaachan/meetingadvisor-client)，也支持第三方按契约实现客户端。
 
