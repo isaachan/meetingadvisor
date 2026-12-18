@@ -33,6 +33,8 @@ def parser():
     serve.add_argument('--workers', type=int, default=4, help='global execution concurrency')
     serve.add_argument('--queue', type=int, default=64, help='queued task limit')
     serve.add_argument('--retention-hours', type=float, default=24.0)
+    serve.add_argument('--running-lease-seconds', type=float, default=1800.0,
+                       help='fail tasks stuck running longer than this (default 1800s)')
     serve.add_argument('--opencode-executable', default='opencode')
     serve.add_argument('--opencode-model', default='zai-coding-plan/glm-5.3')
     serve.add_argument('--opencode-auth', type=Path, default=None,
@@ -118,6 +120,10 @@ def main(argv=None):
 
         def sweep():
             while not expiry_stop.wait(600):
+                stale = store.recover_stale_running(
+                    lease_seconds=args.running_lease_seconds)
+                if stale:
+                    LOG.warning('recovered %s stale running task(s)', stale)
                 store.expire(retention_hours=args.retention_hours)
                 catalogs.expire(retention_hours=args.retention_hours)
                 release_cache.expire()

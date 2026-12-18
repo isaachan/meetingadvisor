@@ -4,6 +4,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from llm_gateway.backends.base import BackendError
 from llm_gateway.backends.fake import FakeBackend, SleepingBackend
@@ -11,7 +12,7 @@ from llm_gateway.decisions import InvalidDecision, validate
 from llm_gateway.prompts import REPLY_MARKDOWN_RULES
 from llm_gateway.scheduler import ExecutionScheduler
 from llm_gateway.service import GatewayService, Limits, RequestError, canonical_hash
-from llm_gateway.store import GatewayStore
+from llm_gateway.store import GatewayStore, RecoverableStorageError, StorageError
 
 
 def decision_body(reply=None, keys=()):
@@ -323,6 +324,77 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(self.store.get('req-0002')['state'], 'queued')
         sleeping.release.set()
         self.wait_state('req-0002', 'succeeded')
+
+    def test_worker_survives_transient_next_queued_failure(self):
+        scheduler = self.scheduler(lambda backend: FakeBackend())
+        real = self.store.next_queued
+        calls = {'count': 0}
+
+        def flaky():
+            calls['count'] += 1
+            if calls['count'] == 1:
+                raise RecoverableStorageError('database is locked')
+            return real()
+
+        with mock.patch.object(self.store, 'next_queued', side_effect=flaky):
+            self.service.submit(payload())
+            self.wait_state('req-0001', 'succeeded')
+        self.assertGreaterEqual(calls['count'], 2)
+        self.assertEqual(scheduler.alive_workers(), 2)
+
+    def test_finish_retries_transient_failure(self):
+        scheduler = self.scheduler(lambda backend: FakeBackend())
+        real = self.store.finish
+        calls = {'count': 0}
+
+        def flaky(*args, **kwargs):
+            calls['count'] += 1
+            if calls['count'] == 1:
+                raise RecoverableStorageError('database is locked')
+            return real(*args, **kwargs)
+
+        with mock.patch.object(self.store, 'finish', side_effect=flaky):
+            self.service.submit(payload())
+            self.wait_state('req-0001', 'succeeded')
+        self.assertEqual(calls['count'], 2)
+        self.assertEqual(scheduler.alive_workers(), 2)
+
+    def test_finish_exhaustion_leaves_running_for_lease_recovery(self):
+        scheduler = self.scheduler(lambda backend: FakeBackend())
+        calls = {'count': 0}
+
+        def unavailable(*args, **kwargs):
+            calls['count'] += 1
+            raise RecoverableStorageError('database is locked')
+
+        with mock.patch.object(self.store, 'finish', side_effect=unavailable):
+            self.service.submit(payload())
+            deadline = time.monotonic() + 5
+            while calls['count'] < 3 and time.monotonic() < deadline:
+                time.sleep(0.02)
+        self.assertGreaterEqual(calls['count'], 3)
+        self.assertEqual(self.store.get('req-0001')['state'], 'running')
+        self.assertEqual(scheduler.alive_workers(), 2)
+        self.store._db.execute(
+            'UPDATE tasks SET started_ns=? WHERE request_id=?',
+            (int((time.time() - 3600) * 1_000_000_000), 'req-0001'))
+        self.assertEqual(self.store.recover_stale_running(lease_seconds=60), 1)
+        recovered = self.store.get('req-0001')
+        self.assertEqual((recovered['state'], recovered['error_code']),
+                         ('failed', 'backend_unavailable'))
+
+    def test_fatal_storage_error_stops_workers(self):
+        scheduler = self.scheduler(lambda backend: FakeBackend())
+
+        def fatal():
+            raise StorageError('gateway database is corrupt')
+
+        with mock.patch.object(self.store, 'next_queued', side_effect=fatal):
+            deadline = time.monotonic() + 5
+            while scheduler.alive_workers() and time.monotonic() < deadline:
+                time.sleep(0.02)
+        self.assertEqual(scheduler.alive_workers(), 0)
+        self.assertFalse(scheduler.healthy())
 
 
 if __name__ == '__main__':

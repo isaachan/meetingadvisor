@@ -13,12 +13,18 @@ from .backends.base import BackendError
 from .decisions import InvalidDecision, validate
 from meeting_shared.jsonlog import bind_log_context, reset_log_context
 from .prompts import load_reply_markdown_rules
-from .store import GatewayStore
+from .store import GatewayStore, RecoverableStorageError, StorageError
 
 LOG = logging.getLogger(__name__)
 
 
 class ExecutionScheduler:
+    _RECOVERABLE_BACKOFF_INITIAL = 0.05
+    _RECOVERABLE_BACKOFF_MAX = 1.0
+    _FINISH_ATTEMPTS = 3
+    _FINISH_BACKOFF_INITIAL = 0.05
+    _FINISH_BACKOFF_MAX = 0.5
+
     def __init__(self, store: GatewayStore, backend_factory, *, workers: int = 4,
                  prompt_dir: Path | None = None):
         if workers < 1:
@@ -42,6 +48,12 @@ class ExecutionScheduler:
             thread.join(timeout=timeout)
         return not any(thread.is_alive() for thread in self._threads)
 
+    def alive_workers(self) -> int:
+        return sum(1 for thread in self._threads if thread.is_alive())
+
+    def healthy(self) -> bool:
+        return not self.stop_event.is_set() and self.alive_workers() > 0
+
     def notify_cancel(self, request_id: str):
         with self._lock:
             event = self._cancellations.get(request_id)
@@ -49,12 +61,60 @@ class ExecutionScheduler:
             event.set()
 
     def _worker(self):
+        backoff = self._RECOVERABLE_BACKOFF_INITIAL
         while not self.stop_event.is_set():
-            task = self.store.next_queued()
+            try:
+                task = self.store.next_queued()
+            except RecoverableStorageError:
+                LOG.warning('worker storage temporarily unavailable; retrying in %.3fs',
+                            backoff)
+                self.stop_event.wait(backoff)
+                backoff = min(backoff * 2, self._RECOVERABLE_BACKOFF_MAX)
+                continue
+            except StorageError:
+                LOG.exception('worker storage failed fatally; stopping worker')
+                self.stop_event.set()
+                return
+            backoff = self._RECOVERABLE_BACKOFF_INITIAL
             if task is None:
                 self.stop_event.wait(0.05)
                 continue
-            self._execute(task)
+            try:
+                self._execute(task)
+            except RecoverableStorageError:
+                LOG.warning('worker storage temporarily unavailable during execution; '
+                            'retrying in %.3fs', backoff)
+                self.stop_event.wait(backoff)
+                backoff = min(backoff * 2, self._RECOVERABLE_BACKOFF_MAX)
+            except StorageError:
+                LOG.exception('worker storage failed fatally during execution; stopping worker')
+                self.stop_event.set()
+                return
+
+    def _finish(self, request_id, state, *, result_json=None, error_code=None,
+                timings_json=None) -> bool:
+        """Persist a terminal state; retry transient storage failures.
+
+        Exhausted retries leave the task running so the lease sweeper can
+        reclaim it without racing a still-running worker.
+        """
+        backoff = self._FINISH_BACKOFF_INITIAL
+        for attempt in range(1, self._FINISH_ATTEMPTS + 1):
+            try:
+                self.store.finish(request_id, state, result_json=result_json,
+                                  error_code=error_code, timings_json=timings_json)
+                return True
+            except RecoverableStorageError:
+                if attempt == self._FINISH_ATTEMPTS:
+                    LOG.error('task finish persistence failed; leaving task running: '
+                              'request_id=%s state=%s attempts=%s',
+                              request_id, state, attempt)
+                    return False
+                LOG.warning('task finish persistence failed; retrying: request_id=%s '
+                            'state=%s attempt=%s', request_id, state, attempt)
+                self.stop_event.wait(backoff)
+                backoff = min(backoff * 2, self._FINISH_BACKOFF_MAX)
+        return False
 
     def _execute(self, task):
         request_id = task['request_id']
@@ -69,7 +129,7 @@ class ExecutionScheduler:
                  task['backend'])
         try:
             if self.store.cancel_requested(request_id):
-                self.store.finish(request_id, 'cancelled', error_code='cancelled',
+                self._finish(request_id, 'cancelled', error_code='cancelled',
                                   timings_json=self._timings(started))
                 LOG.info('execution cancelled (pre-start): request_id=%s', request_id)
                 return
@@ -90,7 +150,7 @@ class ExecutionScheduler:
                     stop_event=cancel_event,
                     metadata=metadata)
             except BackendError as exc:
-                self.store.finish(request_id, 'cancelled' if exc.code == 'cancelled' else 'failed',
+                self._finish(request_id, 'cancelled' if exc.code == 'cancelled' else 'failed',
                                   error_code=exc.code,
                                   timings_json=self._timings(started, backend))
                 self._log_execution(request_id, session_id,
@@ -101,7 +161,7 @@ class ExecutionScheduler:
                             int((time.monotonic() - started) * 1000))
                 return
             except Exception:
-                self.store.finish(request_id, 'failed', error_code='server_error',
+                self._finish(request_id, 'failed', error_code='server_error',
                                   timings_json=self._timings(started, backend))
                 self._log_execution(request_id, session_id, 'failed', 'server_error',
                                     started, backend)
@@ -110,13 +170,13 @@ class ExecutionScheduler:
             try:
                 normalized = validate(decision)
             except InvalidDecision:
-                self.store.finish(request_id, 'failed', error_code='output_invalid',
+                self._finish(request_id, 'failed', error_code='output_invalid',
                                   timings_json=self._timings(started, backend))
                 self._log_execution(request_id, session_id, 'failed', 'output_invalid',
                                     started, backend)
                 LOG.warning('execution output invalid: request_id=%s', request_id)
                 return
-            self.store.finish(request_id, 'succeeded',
+            self._finish(request_id, 'succeeded',
                               result_json=json.dumps(normalized, ensure_ascii=False),
                               timings_json=self._timings(started, backend))
             self._log_execution(request_id, session_id, 'succeeded', None,
