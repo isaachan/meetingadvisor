@@ -449,7 +449,7 @@ class SessionStore:
                        idle_timeout_s=900, now=None, instance_key=None,
                        organizer_open_id=None, vc_meeting_id=None, operation_id=None,
                        is_supervisor_session=False, initial_phase='running',
-                       waiting_deadline_at=None):
+                       waiting_deadline_at=None, replace_waiting=None):
         """STATE_MACHINES v2 S1: non-ended-instance creation with claim checks.
 
         Returns ``(session, existing)``. Raises StateError('session_claimed' |
@@ -480,6 +480,25 @@ class SessionStore:
                     if has_content else None,
                     'description': description, 'documents': documents}
         with self.unit_of_work() as tx:
+            previous = None
+
+            def save_effect(identifier):
+                effect = {'session_id': identifier}
+                if previous is not None:
+                    effect['previous_session'] = {key: previous[key]
+                        for key in ('session_id', 'title', 'meeting_no')}
+                record_effect(tx, operation_id, effect)
+
+            if replace_waiting:
+                previous = self._require_waiting(tx, replace_waiting['session_id'],
+                    owner_open_id, replace_waiting['source_instance_key'], moment)
+                if bool(previous['is_supervisor_session']) != bool(is_supervisor_session):
+                    raise StateError('invalid_state')
+                if previous['meeting_no'] == meeting_no:
+                    raise StateError('invalid_state')
+                # All target validation happened before this transaction. A
+                # conflict or failed insert rolls this cancellation back too.
+                self._finish_waiting(tx, previous, moment, 'meeting_switch')
             binding_match = tx.sessions.find_binding(
                 meeting_no, event_calendar_id, event_id,
                 is_supervisor_session=is_supervisor_session, owner=owner_open_id)
@@ -491,7 +510,7 @@ class SessionStore:
                 if value['meeting_instance_key'] != key and tx.sessions.move_instance(
                         value['session_id'], key):
                     value['meeting_instance_key'] = key
-                record_effect(tx, operation_id, {'session_id':value['session_id']})
+                save_effect(value['session_id'])
                 return value, True
             instance_match = tx.sessions.find_instance(
                 key, is_supervisor_session=is_supervisor_session, owner=owner_open_id)
@@ -502,7 +521,7 @@ class SessionStore:
                     raise StateError('session_claimed')
                 value = dict(instance_match)
                 value.pop('stream_token', None)
-                record_effect(tx, operation_id, {'session_id':value['session_id']})
+                save_effect(value['session_id'])
                 return value, True
             if vc_meeting_id is not None:
                 vc_match = tx.sessions.find_vc(
@@ -514,7 +533,7 @@ class SessionStore:
                         raise StateError('session_claimed')
                     value = dict(vc_match)
                     value.pop('stream_token', None)
-                    record_effect(tx, operation_id, {'session_id':value['session_id']})
+                    save_effect(value['session_id'])
                     return value, True
             if not is_supervisor_session and tx.claims.active_for(owner_open_id) is not None:
                 raise StateError('claim_conflict')
@@ -538,8 +557,48 @@ class SessionStore:
                                    now_ns=int(moment * 1_000_000_000))
             tx.ingest.insert_material(session_id, encode(material),
                                       now_ns=int(moment * 1_000_000_000))
-            record_effect(tx, operation_id, {'session_id': session_id})
+            save_effect(session_id)
         return self.session(session_id), False
+
+    @staticmethod
+    def _require_waiting(tx, session_id, owner, instance_key, now):
+        session = tx.sessions.get(session_id)
+        if session is None:
+            raise StateError('not_found')
+        if session['owner_open_id'] != owner:
+            raise StateError('not_owner')
+        if (session['phase'] != 'waiting' or session['meeting_instance_key'] != instance_key
+                or session['waiting_deadline_at'] is not None
+                and now >= session['waiting_deadline_at']):
+            raise StateError('invalid_state')
+        return session
+
+    @staticmethod
+    def _finish_waiting(tx, session, now, reason):
+        sid = session['session_id']
+        if (tx.ingest.source_states(sid) or tx.jobs.count_inflight(sid)
+                or tx.outbox.count(sid, state='pending', channel='im')
+                or tx.outbox.count(sid, state='sending', channel='im')):
+            raise StateError('invalid_state')
+        tx.sessions.transition(sid, 'draining', ended_ns=None,
+                               deadline=now + DEFAULT_DRAIN_DEADLINE_S)
+        session_event(tx, sid, 'draining', reason=reason, now=now)
+        tx.sessions.transition(sid, 'ended', ended_ns=int(now * 1e9), deadline=None)
+        tx.claims.release_session(sid, now_ns=int(now * 1e9))
+        session_event(tx, sid, 'ended', reason=reason, now=now)
+
+    def waiting_decision(self, session_id, owner, instance_key, *, cancel=False,
+                         operation_id=None, now):
+        with self.unit_of_work() as tx:
+            session = self._require_waiting(tx, session_id, owner, instance_key, now)
+            if cancel:
+                self._finish_waiting(tx, session, now, 'waiting_cancelled')
+            result = {'session_id': session_id, 'title': session['title'],
+                      'meeting_no': session['meeting_no'],
+                      'phase': 'ended' if cancel else 'waiting',
+                      'is_supervisor_session': bool(session['is_supervisor_session'])}
+            record_effect(tx, operation_id, result)
+        return result
 
     @_locked
     def session(self, session_id):

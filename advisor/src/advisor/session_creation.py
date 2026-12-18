@@ -27,7 +27,8 @@ class SessionCreator:
         self.start_session = start_session
         self.docs_fetcher = docs_fetcher
 
-    def create(self, body, *, admission, is_supervisor_session=False):
+    def create(self, body, *, admission, is_supervisor_session=False,
+               replace_waiting=None, expected_vc_meeting_id=None):
         owner = body.get('owner_open_id')
         meeting_ref = body.get('meeting_ref') or {}
         meeting_no = meeting_ref.get('no')
@@ -44,6 +45,20 @@ class SessionCreator:
             binding = self._live_binding(owner, meeting_no, exc)
 
         admission(owner, binding)
+
+        if replace_waiting:
+            # Re-read the current active meeting, never trust a card's Y id
+            # after the user left or the same meeting number was reused.
+            try:
+                live = self.calendar.validate_live(owner, meeting_no)
+            except CalendarError as exc:
+                raise ApiError(409, exc.code, 'target meeting is no longer available') from None
+            if (binding.get('kind') != 'instant' and binding.get('start') and live.get('start')
+                    and abs(binding['start'] - live['start']) > 3600):
+                raise ApiError(409, 'stale_card', 'calendar and live occurrence differ')
+            if live.get('vc_meeting_id') != expected_vc_meeting_id:
+                raise ApiError(409, 'stale_card', 'target VC occurrence changed')
+            binding = {**binding, 'vc_meeting_id': live['vc_meeting_id']}
 
         expected_instance = meeting_ref.get('instance_key')
         actual_instance = meeting_instance_key(
@@ -68,7 +83,8 @@ class SessionCreator:
                 is_supervisor_session=is_supervisor_session,
                 initial_phase='running' if binding.get('vc_meeting_id') else 'waiting',
                 waiting_deadline_at=(binding['end'] + 1800 if binding.get('end')
-                                     and not binding.get('vc_meeting_id') else None))
+                                     and not binding.get('vc_meeting_id') else None),
+                replace_waiting=replace_waiting)
         except StateError as exc:
             failure = state_error(exc)
             if failure.code == 'claim_conflict':

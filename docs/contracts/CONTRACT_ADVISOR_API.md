@@ -163,7 +163,7 @@
   "started_at": "…", "idle_timeout_s": 900}]}
 ```
 
-只返回 running/paused/draining 会话（v2：全部非 ended，按 started_at 倒序；"最近一场未结束会话" = 首元素）。`instance_key`（v2.13）为会话绑定的 `meeting_instance_key`，与 `GET /meetings` 场次的 `instance_key` 同构，bot 据此把会话对应到日历场次（即时会议 `adhoc/…` 不会出现在会议列表中）。
+只返回 waiting/running/paused/draining 会话（v2：全部非 ended，按 started_at 倒序；"最近一场未结束会话" = 首元素）。`instance_key`（v2.13）为会话绑定的 `meeting_instance_key`，与 `GET /meetings` 场次的 `instance_key` 同构，bot 据此把会话对应到日历场次（即时会议 `adhoc/…` 不会出现在会议列表中）。
 
 ### 3.2 `GET /sessions/{id}/status?owner_open_id=ou_A`
 
@@ -182,7 +182,7 @@
 {"owner_open_id": "ou_A"}
 ```
 
-成功（200）：`{"session_id": "s-3f9c", "phase": "draining"}`。会话（running 或 paused）进入 draining：在途输入/模型任务/待发回答在**绝对排空截止**（STATE_MACHINES §1.3）内落定后自动置 ended。已 ended 再调 → 幂等返回 `{"phase": "ended"}`。非 owner → `not_owner`（日历组织者不是 owner 时同样 `not_owner`）。
+成功（200）：`{"session_id": "s-3f9c", "phase": "draining"}`。会话（waiting、running 或 paused）进入 draining：在途输入/模型任务/待发回答在**绝对排空截止**（STATE_MACHINES §1.3）内落定后自动置 ended。已 ended 再调 → 幂等返回 `{"phase": "ended"}`。非 owner → `not_owner`（日历组织者不是 owner 时同样 `not_owner`）。
 
 ## 4. 订阅申请（S3.1–S3.2）
 
@@ -537,7 +537,7 @@ Bot 独立直连模型，不走 inference gateway。以下内部 API 与既有�
 
 `GET /meetings` 每个可解析日历场次新增 `instance_key`。`POST /sessions` 的 `meeting_ref.instance_key` 可指定所选场次；经当前日历／VC 校验后不一致则 409 `stale_card`。订阅的 `session_id`／`instance_key` 同样可约束目标，旧场次不能误订新 session。
 
-事件包括 `operation.*`、`session.paused/running/draining/ended`、`subscription.requested/approved/denied/expired/owner_revoked` 和 `authorization.notice`。payload 是渠道无关业务数据；卡片仅由 Bot 构造。会议号、标题、申请编号均由真实资源提供。入会结果不包含流令牌或 recorder 参数。
+事件包括 `operation.*`、`session.binding_mismatch/paused/running/draining/ended`、`subscription.requested/approved/denied/expired/owner_revoked` 和 `authorization.notice`。payload 是渠道无关业务数据；卡片仅由 Bot 构造。会议号、标题、申请编号均由真实资源提供。入会结果不包含流令牌或 recorder 参数。
 
 通知独立于原回答 outbox：`pending → sending → sent/uncertain`；明确拒收可从 sending 回 pending，至少 5 秒后重试。sending 超过 120 秒未落定则变 uncertain，不盲目重发。claim 采用条件更新，未成功 claim 的发送者不能投递。`sent` 后的来源卡片更新属于尽力展示，不影响通知事实。
 
@@ -569,3 +569,22 @@ T39：原有 ended／真实音频条件不变，只增加 `is_supervisor_session
 - 文本缺 OAuth/Jira 时 Bot 回 A；B「继续」重新检查后回 B/D，不自动重放旧操作。NSDP 可选，订阅者也统一通过此 Bot 门；advisor 的会话、订阅权限与幂等操作接口不因展示状态而放宽。
 - E 由现有 sessions/status/subscriptions 聚合，每次查询新发卡片。菜单与已展示卡片的状态／下线／退订／审批不要求重新提供 Jira；服务端仍按 owner/subscriber 校验权限。
 - T64 需要 auth 0.1.11、advisor 0.1.19、bot 0.1.15、prompt-studio 0.1.11 配套发布。无 DB schema 变更或 token 数据迁移；原合并页链接需重新获取。
+
+
+### T75：等待绑定与用户选择（v2.24）
+
+日历创建先 waiting；等待期 `recorder_command_args=null`，ingest 返回 `session_waiting`。目标会议已可靠绑定且确认 owner present 后原子进入 running，首次写 `activated_at` 和空闲起点。waiting 纳入实例唯一与 claim，支持查询/取消/重启恢复，不允许新订阅。
+
+`session.binding_mismatch` 仅通知 owner，payload 包含 `session_id/title/meeting_no/meeting_instance_key/is_supervisor_session` 和 `alternatives: [{meeting_id,meeting_no,title}]`。同一状态不重复发；变化后更新持久化证据；飞书查询失败不伪造不一致。Bot 发送前丢弃已激活/结束的旧通知，快照更新不得覆盖更新的用户选择。
+
+`POST /bot/operations` 新增动作（均为可靠操作，原 operation_id 幂等规则不变）：
+
+| action | arguments | 行为 |
+|---|---|---|
+| keep_waiting | session_id, source_instance_key | 仅 owner 的对应 waiting 场次可操作，继续等待且不延长截止 |
+| cancel_waiting | session_id, source_instance_key | 取消未开始采集的上线尝试，draining 后可立即排空 ended |
+| switch_waiting | session_id, source_instance_key, meeting_no, vc_meeting_id | 保持源模式，校验目标日历/准入/当前在会与精确 VC 场次；原子结束旧 waiting、新建/取得目标会话并转移 claim |
+
+切换预检或事务失败均保留源 waiting。成功 effect 同事务保存目标 session_id 与 previous_session（session_id/title/meeting_no）；提交后进程中断按 effect 重放，不重新上线已结束的目标。旧卡片不得结束/替换已 running 或场次已改变的源。按钮无需二次确认。自然语言仅在当前未过期快照能唯一定位源与目标时执行；多个候选让用户选择。正常模式失败不自动使用 supervisor；supervisor 切换仍检查当前 grant 和目标准入。
+
+旧客户端会忽略未知 waiting 行，但仅 running 获取采集参数的行为兼容：绑定后仍自动发现/开录；不要求本轮发布客户端。若新版客户端展示 waiting，应显示“等待进入目标会议”并禁用开始采集。等待期间不得缓存音频并在绑定后补传。

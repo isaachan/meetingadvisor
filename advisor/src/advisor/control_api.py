@@ -3,7 +3,7 @@ import json
 import threading
 
 from .control import ControlPlane, record_effect
-from .errors import ApiError, StateError
+from .errors import ApiError, StateError, state_error
 
 
 class BotControlApi:
@@ -24,19 +24,30 @@ class BotControlApi:
                 'subscribe': {'meeting_no', 'session_id', 'instance_key'}, 'end': {'session_id'},
                 'approve': {'request_no'}, 'deny': {'request_no'},
                 'revoke': {'request_no'}, 'unsubscribe': {'request_no'},
+                'switch_waiting': {'session_id', 'source_instance_key', 'meeting_no', 'vc_meeting_id'},
+                'keep_waiting': {'session_id', 'source_instance_key'},
+                'cancel_waiting': {'session_id', 'source_instance_key'},
             }
             if (action not in allowed or not isinstance(args, dict)
                     or set(args) - allowed[action]
                     or len(json.dumps(args)) > 4096):
                 raise ValueError('invalid arguments')
-            if action in ('join', 'supervisor_join', 'subscribe'):
+            if action in ('switch_waiting', 'keep_waiting', 'cancel_waiting'):
+                if any(not isinstance(args.get(key), str) or not args[key]
+                       for key in ('session_id', 'source_instance_key')):
+                    raise ValueError('missing waiting target')
+                if action == 'switch_waiting' and (
+                        not isinstance(args.get('vc_meeting_id'), str) or not args['vc_meeting_id']):
+                    raise ValueError('missing VC occurrence')
+            if action in ('join', 'supervisor_join', 'subscribe', 'switch_waiting'):
                 number = args.get('meeting_no')
                 if not isinstance(number, str) or not number.isascii() or not number.isdigit() or len(number) != 9:
                     raise ValueError('invalid meeting number')
             elif action in ('end', 'supervisor_end'):
                 if not isinstance(args.get('session_id'), str) or not args['session_id']:
                     raise ValueError('missing session')
-            elif type(args.get('request_no')) is not int or args['request_no'] <= 0:
+            elif action not in ('keep_waiting', 'cancel_waiting') and (
+                    type(args.get('request_no')) is not int or args['request_no'] <= 0):
                 raise ValueError('invalid request number')
             row = self.control.enqueue(body.get('operation_id'), body.get('actor'), action,
                                        args, now=self.api.clock())
@@ -59,9 +70,14 @@ class BotControlApi:
             try:
                 if row['effect']:
                     result = json.loads(row['effect'])
-                    if row['action'] in ('join', 'supervisor_join'):
+                    if row['action'] in ('join', 'supervisor_join', 'switch_waiting'):
+                        effect = result
                         result = self.api.creation.session_response(
                             self.api.store.require_session(result['session_id']), existing=True)
+                        if 'previous_session' in effect:
+                            result['previous_session'] = effect['previous_session']
+                    elif row['action'] in ('keep_waiting', 'cancel_waiting'):
+                        result['phase'] = self.api.store.require_session(result['session_id'])['phase']
                 elif self.api.clock() - row['created_at'] > 600:
                     raise ApiError(409, 'stale_card', 'operation expired before execution')
                 else:
@@ -82,6 +98,15 @@ class BotControlApi:
         actor, action = row['actor'], row['action']
         args = json.loads(row['arguments'])
         op = row['operation_id']
+        if action in ('keep_waiting', 'cancel_waiting'):
+            try:
+                return self.api.store.waiting_decision(args['session_id'], actor,
+                    args['source_instance_key'], cancel=action == 'cancel_waiting',
+                    operation_id=op, now=self.api.clock())
+            except StateError as exc:
+                raise state_error(exc) from None
+        if action == 'switch_waiting':
+            return self.api.waiting_sessions.switch(actor, args, op)
         if action in ('join', 'supervisor_join'):
             create = (self.api.supervisor_sessions.create if action == 'supervisor_join'
                       else self.api.create_session)

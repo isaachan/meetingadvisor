@@ -22,6 +22,7 @@ from .persistence import ADHOC_CALENDAR_ID, meeting_instance_key
 from .session_creation import SessionCreator
 from .store import SessionStore
 from .supervisor_mode import SupervisorSessionUseCase
+from .waiting_sessions import WaitingSessionUseCase
 
 LOG = logging.getLogger(__name__)
 
@@ -175,6 +176,9 @@ class AdvisorApi:
         self.bot_control = BotControlApi(self)
         self.supervisor_sessions = SupervisorSessionUseCase(
             self.creation, store, auth=auth_client, clock=clock, email_domain=email_domain)
+        self.waiting_sessions = WaitingSessionUseCase(
+            self.creation, store, normal_admission=admit_organizer,
+            supervisor_admission=self.supervisor_sessions.admit)
 
     def _start_session(self, session_id):
         self.supervisor.start_session(session_id)

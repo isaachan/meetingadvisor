@@ -27,9 +27,9 @@ class SupervisorSessionUseCase:
         # requests, while completed technical operation replays remain stable.
         if owner not in self.store.enabled_supervisor_open_ids():
             raise ApiError(409, 'not_supervisor', 'supervisor grant required')
-        return self.creator.create(body, admission=self._admit, is_supervisor_session=True)
+        return self.creator.create(body, admission=self.admit, is_supervisor_session=True)
 
-    def _admit(self, owner, binding):
+    def admit(self, owner, binding):
         attendees = binding.get('attendees') or set()
         caller_ids = binding.get('caller_ids') or {owner}
         if binding.get('kind') == 'instant':

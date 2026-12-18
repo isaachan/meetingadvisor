@@ -19,7 +19,8 @@ SCHEMA = (
     'CREATE INDEX IF NOT EXISTS bot_notifications_pending '
     'ON bot_notifications(state,created_at)',
 )
-ACTIONS = {'supervisor_join', 'supervisor_end', 'join', 'end', 'subscribe', 'approve', 'deny', 'revoke', 'unsubscribe'}
+ACTIONS = {'supervisor_join', 'supervisor_end', 'join', 'end', 'subscribe', 'approve',
+           'deny', 'revoke', 'unsubscribe', 'switch_waiting', 'keep_waiting', 'cancel_waiting'}
 
 
 def emit(tx, kind, recipients, payload, *, session_id=None, event_id=None, now=None):

@@ -270,6 +270,9 @@ class DialogueStore:
                 raise ExpiredAction("按钮无效，请刷新卡片。")
             # Writes reuse one durable operation ID across double clicks/event redelivery.
             write = action["action"] in (
+                "switch_waiting",
+                "keep_waiting",
+                "cancel_waiting",
                 "supervisor_join",
                 "supervisor_end",
                 "join",

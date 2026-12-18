@@ -54,7 +54,8 @@ STATES = {
     "subscriber_cancelled": "已取消",
     "revoked": "已撤销",
 }
-WRITES = {"join", "end", "subscribe", "approve", "deny", "revoke", "unsubscribe"} | supervisor_mode.WRITES
+WAITING_ACTIONS = {"switch_waiting", "keep_waiting", "cancel_waiting"}
+WRITES = WAITING_ACTIONS | {"join", "end", "subscribe", "approve", "deny", "revoke", "unsubscribe"} | supervisor_mode.WRITES
 REFERENCE_ACTIONS = ("join", "subscribe", "end", supervisor_mode.JOIN, supervisor_mode.END)
 SILENT_NOTIFICATIONS = {"session.draining"}
 STOP_CONFIRM_TITLE = "确认停止会参谋"
@@ -82,6 +83,8 @@ ERRORS = {
     "invalid_state": "这项操作已失效，请刷新状态或订阅列表。",
     "auth_unavailable": "授权服务暂时不可用，请稍后重试。",
     "nsdp_unavailable": "版本计划暂时无法查询，请稍后重试。",
+    "vc_scope_required": "缺少会议查询授权，请打开授权中心重新授权飞书。",
+    "meeting_not_live": "目标会议已经结束或尚未开始，未执行切换。",
     "advisor_unreachable": "暂时没有收到结果，请查看当前状态确认，先不要重复操作。",
 }
 
@@ -396,6 +399,21 @@ class BotService:
             # target; a target for the same number still disambiguates.
             if target and self._target_meeting_no(target, name) != reference[0]:
                 target = None
+        waiting = snapshot.get("waiting_notice")
+        if waiting and name in ("join", supervisor_mode.JOIN):
+            matching = [item for item in items if "switch_waiting" in item.get("allowed", [])
+                        and (item is target or reference and item.get("meeting_no") == reference[0])]
+            if len(matching) == 1:
+                name, target = "switch_waiting", matching[0]
+        if name in WAITING_ACTIONS and target is None:
+            matching = [item for item in items if name in item.get("allowed", [])
+                        and (reference is None or item.get("meeting_no") == reference[0])]
+            if len(matching) == 1:
+                target = matching[0]
+            elif waiting:
+                card = self._binding_mismatch_view(waiting)
+                card["text"] += "\n请明确选择要操作的会议。"
+                return card, card["interaction_snapshot"]
         if target and name in target.get("allowed", []):
             # Snapshots written before per-action arguments carried one flat dict.
             arguments = target.get("arguments") or {}
@@ -727,7 +745,8 @@ class BotService:
                     + "\n"
                     + PHASES.get(status["phase"], "状态未知")
                     + "\n"
-                    + ("客户端已连接" if collecting else "等待客户端连接"),
+                    + ("请进入所选飞书会议，确认绑定后开始服务" if status["phase"] == "waiting"
+                       else "客户端已连接" if collecting else "等待客户端连接"),
                     "actions": buttons,
                 }
             )
@@ -820,7 +839,59 @@ class BotService:
                             actions=[action("授权中心", "credentials")])
         return plain("操作未完成", ERRORS.get(code, "操作失败，请刷新状态后重试。"))
 
+    def _binding_mismatch_view(self, payload):
+        sid = payload["session_id"]
+        source = {"session_id": sid, "source_instance_key": payload["meeting_instance_key"]}
+        selected = supervisor_mode.session_header(payload)
+        alternatives = payload.get("alternatives", [])
+        targets, choices, items = [], [], []
+        for other in alternatives:
+            args = {**source, "meeting_no": other["meeting_no"],
+                    "vc_meeting_id": other["meeting_id"]}
+            label = other.get("title") or f"会议 {other['meeting_no']}"
+            choice = action("改为服务 " + label, "switch_waiting", args, primary=True)
+            choices.append(choice)
+            items.append({"text": meeting_header(label, other["meeting_no"]), "actions": [choice]})
+            targets.append({"id": "switch:" + sid + ":" + other["meeting_id"],
+                            "label": label, "meeting_no": other["meeting_no"],
+                            "allowed": ["switch_waiting"], "arguments": args})
+        targets.append({"id": "waiting:" + sid, "label": payload["title"],
+                        "meeting_no": payload["meeting_no"],
+                        "allowed": ["keep_waiting", "cancel_waiting"], "arguments": source})
+        actions = [action("继续等待 " + (payload.get("title") or payload["meeting_no"]),
+                          "keep_waiting", source),
+                   action("取消本次上线", "cancel_waiting", source)]
+        labels = "、".join("「" + escape_md(item.get("title") or item["meeting_no"]) + "」"
+                           for item in alternatives)
+        card = view("会议不一致，尚未开始服务",
+            f"你选择上线的是 {selected}，飞书当前查询到你正在参加 {labels}，未查到你在目标会议中。"
+            "\n会参谋正在等待确认，尚未开始转录和分析。",
+            items=[] if len(choices) == 1 else items,
+            actions=choices + actions if len(choices) == 1 else actions)
+        card["interaction_snapshot"] = {"items": targets, "waiting_notice": payload}
+        return card
+
+    def _waiting_result_view(self, name, result):
+        label = supervisor_mode.session_header(result, markdown=False)
+        if name == "keep_waiting" and result.get("phase") != "waiting":
+            return plain("操作已处理", f"「{label}」当前状态：{PHASES.get(result.get('phase'), '未知')}。")
+        if name == "keep_waiting":
+            return plain("继续等待入会", f"继续等待你进入「{label}」，确认绑定后开始服务。")
+        if name == "cancel_waiting":
+            return plain("已取消本次上线", f"已取消「{label}」的本次上线。")
+        previous = result.get("previous_session", {})
+        prefix = f"已取消「{previous.get('title') or previous.get('meeting_no') or '原会议'}」的本次上线，"
+        if result.get("phase") == "running":
+            text = prefix + f"开始服务「{label}」。"
+        elif result.get("phase") == "waiting":
+            text = prefix + f"已改为等待「{label}」，确认绑定后开始服务。"
+        else:
+            text = f"切换操作已处理。「{label}」当前状态：{PHASES.get(result.get('phase'), '未知')}。"
+        return plain("会议切换结果", text)
+
     def _notification_view(self, kind, payload, actor):
+        if kind == "session.binding_mismatch":
+            return self._binding_mismatch_view(payload)
         if kind.startswith("operation."):
             name = payload["action"]
             if kind != "operation.succeeded":
@@ -831,8 +902,20 @@ class BotService:
                     arguments = payload.get("arguments", {})
                     target = arguments.get("meeting_no") or arguments.get("session_id", "")
                     card["text"] = "[Supervisor] " + escape_md(target) + "\n" + card["text"]
+                if name in WAITING_ACTIONS:
+                    source_id = payload.get("arguments", {}).get("session_id")
+                    try:
+                        source = self.advisor.session_status(source_id)
+                    except AdvisorApiError:
+                        source = {}
+                    if source.get("phase") == "waiting":
+                        card["text"] += "\n本次操作未执行，仍为你保留原会议的等待上线。"
+                    else:
+                        card["text"] += "\n本次操作未执行，请查看当前状态。"
                 return card
             result = payload.get("result", {})
+            if name in WAITING_ACTIONS:
+                return self._waiting_result_view(name, result)
             name = {supervisor_mode.JOIN: "join", supervisor_mode.END: "end"}.get(str(name), str(name))
             text = {
                 "join": "已上线，会参谋会话已建立。请确保会参谋客户端已开启；连接状态请查看「当前状态」。",
@@ -843,6 +926,9 @@ class BotService:
                 "revoke": "已撤销订阅，对方不再接收新的回答。",
                 "unsubscribe": "已取消订阅或撤回待审批申请。",
             }[name]
+            if name == "join" and result.get("phase") == "waiting":
+                return plain("等待入会", supervisor_mode.session_header(result, markdown=False)
+                    + "\n已选择该会议，等待确认入会。请开启会参谋客户端；绑定目标会议后才开始转录和分析。")
             if name == "join" and result.get("phase") != "running":
                 text = (
                     "会参谋会话已建立，当前状态："
@@ -900,9 +986,11 @@ class BotService:
             "idle_timeout": "长时间没有收到音频。",
             "drain_deadline": "收尾达到时限，服务已停止。",
             "manual": "停止请求已生效。",
+            "meeting_bound": "已确认目标会议绑定，开始服务。",
+            "waiting_expired": "已超过本场日历允许上线的时间窗口，本次等待上线已取消。",
         }
         return plain(
-            labels.get(kind, "会参谋通知"),
+            "会参谋已开始服务" if payload.get("reason") == "meeting_bound" else labels.get(kind, "会参谋通知"),
             supervisor_mode.session_header(payload, markdown=False)
             + "\n"
             + payload.get("text", reason.get(payload.get("reason"), "状态已更新。")),
@@ -988,10 +1076,23 @@ class BotService:
             return
         # Draining is almost always followed by the ended notification; showing
         # the transient "stopping" message only confuses users.
-        if row["kind"] in SILENT_NOTIFICATIONS:
+        if (row["kind"] in SILENT_NOTIFICATIONS or
+                row["kind"] == "session.ended" and payload.get("reason") in
+                ("meeting_switch", "waiting_cancelled")):
             self.advisor.notification_result(row["uuid"], "sent")
             return
+        if row["kind"] == "session.binding_mismatch":
+            try:
+                source = self.advisor.session_status(payload["session_id"])
+            except AdvisorApiError as exc:
+                self.advisor.notification_result(row["uuid"],
+                    "pending" if exc.code == "advisor_unreachable" else "sent", error=exc.code)
+                return
+            if source.get("phase") != "waiting":
+                self.advisor.notification_result(row["uuid"], "sent")
+                return
         scope = self.store.latest_scope(actor, self.scope(actor))
+        _, prior_snapshot, prior_revision = self.store.context(scope)
         card = self._notification_view(row["kind"], payload, actor)
         try:
             mid = self._send(card, actor, scope, delivery_id=row["uuid"])
@@ -1007,6 +1108,17 @@ class BotService:
             self.advisor.notification_result(row["uuid"], "sent", message_id=mid)
             self._update_source(payload, card)
             self.store.observe_event(scope, row["uuid"], card["title"])
+            if card.get("interaction_snapshot"):
+                self.store.set_snapshot(scope, prior_revision + 1, card["interaction_snapshot"])
+            elif prior_snapshot.get("waiting_notice"):
+                source_id = prior_snapshot["waiting_notice"]["session_id"]
+                completed = (payload.get("action") in ("switch_waiting", "cancel_waiting")
+                             and row["kind"] == "operation.succeeded"
+                             and payload.get("arguments", {}).get("session_id") == source_id)
+                activated = (row["kind"] in ("session.running", "session.ended")
+                             and payload.get("session_id") == source_id)
+                if completed or activated:
+                    self.store.set_snapshot(scope, prior_revision + 1, {"items": []})
 
     def _execute_operations(self):
         while not self._stop.is_set():
