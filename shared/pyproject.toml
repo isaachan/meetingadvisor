@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "meeting-shared"
-version = "0.1.0"
+version = "0.1.1"
 description = "Technical shared kernel for the meeting adviser (logging and other cross-cutting utilities)"
 requires-python = ">=3.11"
 dependencies = []
