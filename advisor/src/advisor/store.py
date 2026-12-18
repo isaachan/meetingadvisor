@@ -786,6 +786,24 @@ class SessionStore:
                 tx.claims.release_session(session_id, now_ns=ns)
         return {'session_id': session_id, 'phase': target, 'applied': True}
 
+    def record_binding_mismatch(self, session_id, meetings, *, now):
+        """Persist current alternatives and notify only on a meaningful change."""
+        alternatives = sorted(meetings, key=lambda item: item['meeting_id'])
+        signature = encode(alternatives) if alternatives else None
+        with self.unit_of_work() as tx:
+            session = tx.sessions.require(session_id)
+            if session['phase'] != 'waiting' or session['binding_mismatch'] == signature:
+                return
+            tx.connection.execute('UPDATE sessions SET binding_mismatch=? WHERE session_id=?',
+                                  (signature, session_id))
+            if alternatives:
+                emit(tx, 'session.binding_mismatch', [session['owner_open_id']], {
+                    'session_id': session_id, 'title': session['title'],
+                    'meeting_no': session['meeting_no'],
+                    'meeting_instance_key': session['meeting_instance_key'],
+                    'is_supervisor_session': bool(session['is_supervisor_session']),
+                    'alternatives': alternatives}, session_id=session_id, now=now)
+
     def bind_vc_meeting(self, session_id, meeting_id, *, diagnostic=None):
         """Bind with occurrence evidence and mode-scoped VC uniqueness."""
         with self.unit_of_work() as tx:

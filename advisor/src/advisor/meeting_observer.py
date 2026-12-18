@@ -106,18 +106,26 @@ class FeishuMeetingObserver:
             self._user_ids[owner] = ids
         return self._user_ids[owner]
 
-    def _active_ids(self, meeting_no, token, diagnostic):
+    def _active_meetings(self, token, diagnostic):
         data = self._get('/vc/v1/bots/user_active_meeting', token)
         meetings = data.get('meetings')
         if not isinstance(meetings, list):
             raise ObservationUnavailable(reason='invalid_active_meetings',
                                          endpoint='/vc/v1/bots/user_active_meeting')
         diagnostic['active_meeting_count'] = len(meetings)
-        return [str(item['meeting_id']) for item in meetings
-                if isinstance(item, dict) and str(item.get('meeting_no')) == meeting_no
-                and item.get('meeting_id')]
+        result = {}
+        for item in meetings:
+            if (not isinstance(item, dict) or not item.get('meeting_id')
+                    or not str(item.get('meeting_no', '')).isdigit()):
+                raise ObservationUnavailable(reason='invalid_active_meetings',
+                                             endpoint='/vc/v1/bots/user_active_meeting')
+            identifier = str(item['meeting_id'])
+            result[identifier] = {'meeting_id': identifier,
+                'meeting_no': str(item['meeting_no']),
+                'title': str(item.get('meeting_title') or item.get('topic') or '')[:120]}
+        return list(result.values())
 
-    def _resolve(self, meeting_no, token, diagnostic):
+    def _resolve(self, meeting_no, token, diagnostic, active=None):
         if not self._lookup_denied:
             diagnostic['lookup_source'] = 'list_by_no'
             now = int(self.clock())
@@ -141,7 +149,8 @@ class FeishuMeetingObserver:
                 self._lookup_denied = True
         diagnostic.update(lookup_source='user_active_meeting',
                           lookup_denied_code=self._lookup_denied_code)
-        return self._active_ids(meeting_no, token, diagnostic)
+        active = self._active_meetings(token, diagnostic) if active is None else active
+        return [item['meeting_id'] for item in active if item['meeting_no'] == meeting_no]
 
     def _details(self, meeting_id, token, *, timeout_s=None):
         data = self._get('/vc/v1/meetings/' + parse.quote(meeting_id, safe=''),
@@ -158,7 +167,18 @@ class FeishuMeetingObserver:
         meeting_id = session['vc_meeting_id']
         if not meeting_id:
             anchor = occurrence_anchor(session)
-            candidates = self._resolve(session['meeting_no'], token, diagnostic)
+            active = None
+            if session['phase'] == 'waiting':
+                active = self._active_meetings(token, diagnostic)
+                mismatch = active if active and not any(
+                    item['meeting_no'] == session['meeting_no'] for item in active) else []
+                self.store.record_binding_mismatch(session['session_id'], mismatch,
+                                                   now=now)
+                if mismatch:
+                    diagnostic.update(reason='active_meeting_mismatch',
+                                      other_meetings=mismatch)
+                    return
+            candidates = self._resolve(session['meeting_no'], token, diagnostic, active)
             diagnostic.update(candidate_count=len(candidates), match_count=0,
                               examined_count=0, candidates=[], candidate_reasons={},
                               candidates_truncated=len(candidates) > MAX_DIAGNOSTIC_CANDIDATES,

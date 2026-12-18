@@ -62,8 +62,8 @@ class MeetingApi:
             raise HTTPError(path, 400, 'scope', {},
                             Reply(b'{"code":99991679,"msg":"scope"}'))
         if '/bots/user_active_meeting' in path:
-            return success({'meetings': [
-                {'meeting_no': self.number, 'meeting_id': 'vc-1'}] if self.active else []})
+            return success({'meetings': getattr(self, 'active_entries', [
+                {'meeting_no': self.number, 'meeting_id': 'vc-1'}] if self.active else [])})
         if '/meetings/vc-1' in path:
             if self.detail_error:
                 raise HTTPError(path, 403, 'unknown', {},
@@ -98,7 +98,8 @@ class _ObserverFixture(unittest.TestCase):
         session, _ = self.store.create_session(
             owner_open_id=owner, meeting_no=number, title='会',
             event_calendar_id='cal', event_id='cal/evt-' + owner, now=NOW,
-            instance_key=meeting_instance_key(number, 'cal', 'evt-' + owner, NOW))
+            instance_key=meeting_instance_key(number, 'cal', 'evt-' + owner, NOW),
+            initial_phase=getattr(self, 'initial_phase', 'running'))
         return session['session_id']
 
     def tick(self):
@@ -198,7 +199,7 @@ class ObserverTests(_ObserverFixture):
 
     def test_multiple_vc_candidates_are_filtered_by_occurrence_evidence(self):
         original_details = self.observer._details
-        self.observer._resolve = lambda number, token, diagnostic: ['vc-old', 'vc-1']
+        self.observer._resolve = lambda number, token, diagnostic, active=None: ['vc-old', 'vc-1']
         def details(identifier, token, **kwargs):
             if identifier == 'vc-old':
                 return {'meeting_no': '123456789', 'start_time': NOW - 86400,
@@ -208,7 +209,7 @@ class ObserverTests(_ObserverFixture):
         self.assertEqual(self.tick()['vc_meeting_id'], 'vc-1')
 
     def test_multiple_plausible_vc_candidates_remain_unknown(self):
-        self.observer._resolve = lambda number, token, diagnostic: ['vc-first', 'vc-second']
+        self.observer._resolve = lambda number, token, diagnostic, active=None: ['vc-first', 'vc-second']
         self.observer._details = lambda identifier, token, **kwargs: {
             'meeting_no': '123456789', 'start_time': NOW,
             'status': 2, 'participants': [{'id': 'ou_A', 'status': 2}]}
@@ -226,7 +227,7 @@ class ObserverTests(_ObserverFixture):
         ticks = iter((0.0, 0.0, 11.0))
         self.observer.monotonic = lambda: next(ticks)
         self.observer.timeout_s = 10
-        self.observer._resolve = lambda number, token, diagnostic: ['vc-first', 'vc-second']
+        self.observer._resolve = lambda number, token, diagnostic, active=None: ['vc-first', 'vc-second']
         budgets = []
         def details(identifier, token, *, timeout_s=None):
             budgets.append(timeout_s)
@@ -479,6 +480,75 @@ class ObserverDiagnosticTests(_ObserverFixture):
                 self.observer._report({**session, 'session_id': str(index)}, data)
         self.assertEqual(len(self.observer._diagnostics), MAX_DIAGNOSTIC_SESSIONS)
 
+
+
+class WaitingObserverTests(_ObserverFixture):
+    initial_phase = 'waiting'
+
+    def notices(self):
+        from advisor.control import ControlPlane
+        return [row for row in ControlPlane(self.store).notifications(now=self.now)
+                if row['kind'] == 'session.binding_mismatch']
+
+    def enter_y(self):
+        self.api.active_entries = [{'meeting_no': '987654321', 'meeting_id': 'vc-Y',
+                                    'meeting_title': '会议 Y'}]
+
+    def test_mismatch_is_visible_and_deduped_across_observer_restarts(self):
+        self.enter_y()
+        row = self.tick()
+        self.assertEqual((row['phase'], row['vc_meeting_id']), ('waiting', None))
+        self.tick()
+        self.observer = FeishuMeetingObserver(self.store, self.auth, opener=self.api,
+                                              clock=lambda: self.now)
+        self.tick()
+        notices = self.notices()
+        self.assertEqual(len(notices), 1)
+        payload = json.loads(notices[0]['payload'])
+        self.assertEqual(payload['meeting_no'], '123456789')
+        self.assertEqual(payload['alternatives'][0]['meeting_id'], 'vc-Y')
+        self.assertEqual(payload['alternatives'][0]['title'], '会议 Y')
+
+    def test_leaving_y_does_not_end_or_activate_x(self):
+        self.enter_y()
+        self.tick()
+        self.api.active_entries = []
+        row = self.tick()
+        self.assertEqual((row['phase'], row['vc_meeting_id']), ('waiting', None))
+        self.assertIsNone(row['binding_mismatch'])
+
+    def test_correcting_to_x_binds_and_activates(self):
+        self.enter_y()
+        self.tick()
+        del self.api.active_entries
+        row = self.tick()
+        self.assertEqual((row['phase'], row['vc_meeting_id']), ('running', 'vc-1'))
+        self.assertIsNone(row['binding_mismatch'])
+        self.assertEqual(row['activated_at'], NOW + 3)
+
+    def test_x_and_y_do_not_cause_automatic_switch(self):
+        self.api.active_entries = [{'meeting_no': '987654321', 'meeting_id': 'vc-Y'},
+                                   {'meeting_no': '123456789', 'meeting_id': 'vc-1'}]
+        row = self.tick()
+        self.assertEqual(row['vc_meeting_id'], 'vc-1')
+        self.assertFalse(self.notices())
+
+    def test_multiple_other_meetings_are_all_reported(self):
+        self.enter_y()
+        self.api.active_entries.append({'meeting_no': '111222333', 'meeting_id': 'vc-Z'})
+        self.tick()
+        self.assertEqual(len(json.loads(self.notices()[0]['payload'])['alternatives']), 2)
+        self.assertEqual(self.store.require_session(self.sid)['phase'], 'waiting')
+
+    def test_bad_active_response_never_proves_mismatch(self):
+        self.api.active_entries = [{'meeting_id': 'vc-Y'}]
+        self.assertEqual(self.tick()['phase'], 'waiting')
+        self.assertFalse(self.notices())
+
+    def test_target_details_failure_does_not_activate(self):
+        self.api.detail_error = True
+        self.assertEqual(self.tick()['phase'], 'waiting')
+        self.assertIsNone(self.store.require_session(self.sid)['activated_at'])
 
 if __name__ == '__main__':
     unittest.main()
