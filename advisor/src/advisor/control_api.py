@@ -27,6 +27,9 @@ class BotControlApi:
                 'switch_waiting': {'session_id', 'source_instance_key', 'meeting_no', 'vc_meeting_id'},
                 'keep_waiting': {'session_id', 'source_instance_key'},
                 'cancel_waiting': {'session_id', 'source_instance_key'},
+                'set_auto_mode': {'enabled'},
+                'restart_auto': {'meeting_no', 'vc_meeting_id', 'instance_key'},
+                'switch_manual_join': {'meeting_no', 'password', 'instance_key'},
             }
             if (action not in allowed or not isinstance(args, dict)
                     or set(args) - allowed[action]
@@ -39,7 +42,14 @@ class BotControlApi:
                 if action == 'switch_waiting' and (
                         not isinstance(args.get('vc_meeting_id'), str) or not args['vc_meeting_id']):
                     raise ValueError('missing VC occurrence')
-            if action in ('join', 'supervisor_join', 'subscribe', 'switch_waiting'):
+            if action == 'set_auto_mode':
+                if type(args.get('enabled')) is not bool:
+                    raise ValueError('enabled must be boolean')
+            elif action == 'restart_auto':
+                if any(not isinstance(args.get(key), str) or not args[key]
+                       for key in ('vc_meeting_id', 'instance_key')):
+                    raise ValueError('missing automatic meeting target')
+            elif action in ('join', 'supervisor_join', 'subscribe', 'switch_waiting', 'switch_manual_join'):
                 number = args.get('meeting_no')
                 if not isinstance(number, str) or not number.isascii() or not number.isdigit() or len(number) != 9:
                     raise ValueError('invalid meeting number')
@@ -70,7 +80,8 @@ class BotControlApi:
             try:
                 if row['effect']:
                     result = json.loads(row['effect'])
-                    if row['action'] in ('join', 'supervisor_join', 'switch_waiting'):
+                    if row['action'] in ('join', 'supervisor_join', 'switch_waiting',
+                                         'restart_auto', 'switch_manual_join'):
                         effect = result
                         result = self.api.creation.session_response(
                             self.api.store.require_session(result['session_id']), existing=True)
@@ -98,6 +109,17 @@ class BotControlApi:
         actor, action = row['actor'], row['action']
         args = json.loads(row['arguments'])
         op = row['operation_id']
+        if action.startswith('supervisor_'):
+            self.api.supervisor_sessions.require_manual(actor)
+        if action == 'set_auto_mode':
+            return self.api.set_auto_mode(actor, args['enabled'], op)
+        if action == 'restart_auto':
+            return self.api.restart_automatic(actor, args, op)
+        if action == 'switch_manual_join':
+            self.api.set_auto_mode(actor, False)
+            return self.api.create_session({'owner_open_id': actor,
+                'meeting_ref': {'no': args['meeting_no'], 'password': args.get('password', ''),
+                                'instance_key': args.get('instance_key')}, '_bot_operation_id': op})
         if action in ('keep_waiting', 'cancel_waiting'):
             try:
                 return self.api.store.waiting_decision(args['session_id'], actor,

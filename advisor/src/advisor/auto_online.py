@@ -18,6 +18,11 @@ def instance_key(binding):
                                 binding['event_id'], binding.get('start') or 0)
 
 
+def session_summary(session):
+    return {key: session[key] for key in ('session_id', 'meeting_no', 'title', 'phase',
+        'activation', 'vc_meeting_id', 'meeting_instance_key', 'is_supervisor_session')}
+
+
 class AutoMeetingResolver:
     """Classification is durable; transient failures and outside-window waits are retryable."""
     def __init__(self, store, calendar, presence, *, clock=time.time, cache_s=600):
@@ -256,8 +261,49 @@ class AutoOnlineWatcher:
         return True
 
     def _notify_authorization(self, owner, exc):
-        # The durable no-session notice is wired in T77.6.
-        pass
+        if isinstance(exc, ApiError) and exc.code == 'authorization_required':
+            missing = exc.extra.get('missing_credentials') or [exc.extra]
+        elif (isinstance(exc, AuthorizationRequired) or isinstance(exc, ObservationUnavailable)
+              and exc.diagnostic['reason'] == 'missing_scope'):
+            missing = [{'provider': 'feishu'}]
+        else:
+            return
+        try:
+            for item in missing:
+                provider = item.get('provider', 'feishu')
+                url = item.get('authorize_url') or item.get('manage_url')
+                if not url:
+                    url = (self.creator.auth.authorize_url(owner, 'auto:discover')
+                           if provider == 'feishu' else
+                           self.creator.auth.credentials_manage_url(owner, provider))
+                self.store.auto_online.authorization_notice(owner, provider,
+                    f'自动上线需要重新授权 {provider}，请打开链接：\n{url}', now=self.clock())
+        except (AuthUnavailable, AuthorizationRequired):
+            LOG.info('automatic activation authorization notice unavailable: owner=%s', owner)
+
+    def status(self, owner):
+        enabled = self.store.auto_online.enabled(owner)
+        sessions = self.store.list_sessions(owner)
+        with self._state_lock:
+            state = dict(self._states.get(owner, {}))
+        reason = state.get('reason', 'discovering')
+        if not enabled:
+            reason = 'manual_mode'
+        elif owner not in self.store.auto_online.online_owners(now=self.clock()):
+            reason = 'client_offline'
+        meetings = []
+        for result in state.get('meetings', []):
+            binding = result.get('binding')
+            key = instance_key(binding) if binding else None
+            meetings.append({'meeting_no': result['meeting_no'],
+                'vc_meeting_id': result['meeting_id'], 'instance_key': key,
+                'title': binding['title'] if binding else result.get('title', ''),
+                'reason': result['reason'],
+                'can_restart': bool(enabled and not sessions and binding and
+                    self.store.auto_online.history(owner, key, result['meeting_id']))})
+        return {'auto_online': enabled, 'reason': reason,
+            'observed_at': state.get('observed_at'), 'can_change_mode': not sessions,
+            'meetings': meetings, 'sessions': [session_summary(s) for s in sessions]}
 
     def restart(self, owner, *, vc_meeting_id, expected_instance, operation_id):
         with self._work_lock:

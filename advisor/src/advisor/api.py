@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib import parse
 
 from .auth_client import AuthorizationRequired, AuthUnavailable
-from .auto_online import AutoOnlineWatcher
+from .auto_online import AutoOnlineWatcher, session_summary
 from .control_api import BotControlApi
 from .errors import ApiError, CalendarError, StateError, StorageError, state_error
 from .gui_policy import GuiPolicy
@@ -24,6 +24,7 @@ from .session_creation import SessionCreator
 from .store import SessionStore
 from .supervisor_mode import SupervisorSessionUseCase
 from .waiting_sessions import WaitingSessionUseCase
+from .vc_presence import ObservationUnavailable
 
 LOG = logging.getLogger(__name__)
 
@@ -227,7 +228,44 @@ class AdvisorApi:
         except CalendarError as exc:
             raise ApiError(409, exc.code, 'calendar read failed') from None
         self._attach_advisor_phase(result)
+        auto = self.auto_status(owner)
+        result['auto_online'] = auto['auto_online']
+        by_key = {m['instance_key']: m for m in auto['meetings'] if m.get('instance_key')}
+        for row in result.get('meetings', []):
+            match = by_key.get(row.get('instance_key'))
+            row['auto_reason'] = auto['reason']
+            if match:
+                row.update(can_restart=match['can_restart'], vc_meeting_id=match['vc_meeting_id'])
         return result
+
+    def auto_status(self, owner):
+        if not isinstance(owner, str) or not owner:
+            raise ApiError(400, 'bad_message', 'owner_open_id required')
+        if self.auto_online is not None:
+            return self.auto_online.status(owner)
+        sessions = self.store.list_sessions(owner)
+        return {'auto_online': self.store.auto_online.enabled(owner),
+                'reason': 'watcher_unavailable', 'observed_at': None,
+                'can_change_mode': not sessions, 'meetings': [],
+                'sessions': [session_summary(s) for s in sessions]}
+
+    def set_auto_mode(self, owner, enabled, operation_id=None):
+        try:
+            return self.store.auto_online.set_mode(owner, enabled, now=self.clock(),
+                                                   operation_id=operation_id)
+        except StateError as exc:
+            raise state_error(exc) from None
+
+    def restart_automatic(self, owner, args, operation_id):
+        if self.auto_online is None:
+            raise ApiError(409, 'auto_unavailable', 'automatic discovery is not configured')
+        try:
+            return self.auto_online.restart(owner, vc_meeting_id=args['vc_meeting_id'],
+                expected_instance=args['instance_key'], operation_id=operation_id)
+        except StateError as exc:
+            raise state_error(exc) from None
+        except (ObservationUnavailable, CalendarError, AuthorizationRequired, AuthUnavailable):
+            raise ApiError(409, 'auto_unavailable', 'automatic meeting could not be verified') from None
 
     def _attach_advisor_phase(self, result):
         """Mark each occurrence with its active normal-mode session phase."""
@@ -815,6 +853,14 @@ def build_api_server(api: AdvisorApi, host='127.0.0.1', port=8380,
             elif parsed.path == '/meetings':
                 owner = query.get('owner_open_id', [None])[0]
                 self._run(lambda: (api.list_meetings(owner), False))
+            elif parsed.path == '/auto/status':
+                self._run(lambda: (api.auto_status(query.get('owner_open_id', [None])[0]), False))
+            elif parsed.path == '/supervisor/meetings':
+                owner = query.get('owner_open_id', [None])[0]
+                def supervisor_meetings():
+                    api.supervisor_sessions.require_manual(owner)
+                    return api.list_meetings(owner), False
+                self._run(supervisor_meetings)
             elif parsed.path == '/supervisor/sessions':
                 self._run(lambda: (api.list_mode_sessions(
                     query.get('owner_open_id', [None])[0], is_supervisor_session=True), False))

@@ -20,7 +20,8 @@ SCHEMA = (
     'ON bot_notifications(state,created_at)',
 )
 ACTIONS = {'supervisor_join', 'supervisor_end', 'join', 'end', 'subscribe', 'approve',
-           'deny', 'revoke', 'unsubscribe', 'switch_waiting', 'keep_waiting', 'cancel_waiting'}
+           'deny', 'revoke', 'unsubscribe', 'switch_waiting', 'keep_waiting', 'cancel_waiting',
+           'set_auto_mode', 'restart_auto', 'switch_manual_join'}
 
 
 def emit(tx, kind, recipients, payload, *, session_id=None, event_id=None, now=None):

@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from advisor.auto_online import AutoOnlineWatcher, UserSchedule
+from advisor.control import ControlPlane
 from advisor.errors import ApiError, CalendarError
 from advisor.session_creation import SessionCreator
 from advisor.store import SessionStore
@@ -17,6 +18,12 @@ class Auth:
 
     def get_jira_token(self, owner):
         return {}
+
+    def authorize_url(self, owner, intent):
+        return 'https://auth.test/authorize'
+
+    def credentials_manage_url(self, owner, provider):
+        return 'https://auth.test/manage'
 
 
 class Presence:
@@ -236,3 +243,26 @@ class AutoOnlineTests(unittest.TestCase):
         self.confirm_switch()
         self.assertEqual(self.store.session(source['session_id'])['phase'], 'draining')
         self.assertEqual(len(self.store.list_sessions('owner')), 1)
+
+    def test_missing_scope_notifies_without_a_session_and_deduplicates(self):
+        self.presence.failure = ObservationUnavailable(reason='missing_scope')
+        self.tick()
+        self.tick()
+        notices = ControlPlane(self.store).notifications(now=self.now)
+        self.assertEqual(len(notices), 1)
+        self.assertIsNone(notices[0]['session_id'])
+        self.assertEqual(notices[0]['kind'], 'authorization.notice')
+        self.assertIn('https://auth.test/authorize', notices[0]['payload'])
+        self.assertEqual(self.store.list_sessions('owner'), [])
+
+    def test_status_exposes_reopen_target_and_never_stream_credentials(self):
+        self.tick()
+        running = self.watcher.status('owner')
+        self.assertEqual(running['sessions'][0]['activation'], 'auto')
+        self.assertNotIn('stream_token', str(running))
+        self.assertFalse(running['can_change_mode'])
+        self.finish()
+        self.tick()
+        ended = self.watcher.status('owner')
+        self.assertTrue(ended['can_change_mode'])
+        self.assertTrue(ended['meetings'][0]['can_restart'])

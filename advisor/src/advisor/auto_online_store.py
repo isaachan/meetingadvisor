@@ -63,6 +63,16 @@ class AutoOnlineStore:
         with self.unit_of_work() as tx:
             emit(tx, kind, [owner], payload, session_id=session_id, now=now)
 
+    def authorization_notice(self, owner, provider, text, *, now, dedupe_s=3600):
+        event_id = f'auto-auth:{owner}:{provider}:{int(now // dedupe_s)}'
+        with self.unit_of_work() as tx:
+            if tx.connection.execute('SELECT 1 FROM bot_notifications WHERE event_id=? '
+                                      'AND recipient=?', (event_id, owner)).fetchone():
+                return
+            emit(tx, 'authorization.notice', [owner], {'text': text, 'provider': provider},
+                 event_id=event_id, now=now)
+            self.audit_in(tx, owner, 'notified', provider, now=now)
+
     def history(self, owner, instance_key, vc_meeting_id):
         """Call inside the creation transaction when used as an admission gate."""
         with self.lock:

@@ -29,6 +29,31 @@ class BotControlTests(unittest.TestCase):
         return self.api.bot_control.enqueue({'operation_id': identifier, 'actor': 'ou_A',
             'action': 'join', 'arguments': {'meeting_no': '123456789'}})
 
+    def test_mode_operation_is_durable_and_old_join_is_rejected(self):
+        self.api.bot_control.enqueue({'operation_id': 'auto-mode', 'actor': 'ou_A',
+            'action': 'set_auto_mode', 'arguments': {'enabled': True}})
+        self.api.bot_control.execute('auto-mode')
+        self.api.bot_control.execute('auto-mode')
+        self.assertTrue(self.store.auto_online.enabled('ou_A'))
+        self.enqueue_join()
+        self.api.bot_control.execute('join-1')
+        result = self.control.operation('join-1')
+        self.assertEqual(result['state'], 'failed')
+        self.assertIn('manual_mode_required', result['result'])
+        self.assertFalse(self.store.list_sessions())
+
+    def test_switch_manual_join_cannot_bypass_an_active_auto_session(self):
+        self.api.set_auto_mode('ou_A', True)
+        self.store.create_session(owner_open_id='ou_A', meeting_no='123456789', title='auto',
+            event_calendar_id='cal', event_id='event', vc_meeting_id='vc-1', activation='auto')
+        self.api.bot_control.enqueue({'operation_id': 'manual', 'actor': 'ou_A',
+            'action': 'switch_manual_join', 'arguments': {'meeting_no': '987654321'}})
+        self.api.bot_control.execute('manual')
+        result = self.control.operation('manual')
+        self.assertEqual(result['state'], 'failed')
+        self.assertIn('mode_change_blocked', result['result'])
+        self.assertTrue(self.store.auto_online.enabled('ou_A'))
+
     def test_duplicate_operation_and_durable_result(self):
         self.enqueue_join()
         self.enqueue_join()

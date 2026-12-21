@@ -1587,6 +1587,7 @@ class SessionStore:
                  else 'waiting' if pending else 'idle')
         sources = self.ingest.status_rows(session_id)
         return {'session_id': session_id, 'phase': session['phase'],
+                'activation': session['activation'],
                 'is_supervisor_session': bool(session['is_supervisor_session']),
                 'owner_open_id': session['owner_open_id'],
                 'meeting_no': session['meeting_no'], 'title': session['title'],
