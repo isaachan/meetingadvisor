@@ -1,7 +1,7 @@
 # 自动上线（手动 / 自动双模式）PRD
 
 > 2026-12-21，T77。状态：实施中（决策见 §3，进度见 §8）；真实会议取证及上线验收待完成。
-> 现有冻结契约（[STATE_MACHINES v2.4](../STATE_MACHINES.md)、[CONTRACT_ADVISOR_API](../contracts/CONTRACT_ADVISOR_API.md)）仍是运行基线，本文列出的契约变更随 T77.9 落地。
+> T77.9 已将服务端契约更新为 [STATE_MACHINES v2.5](../STATE_MACHINES.md) 与 [CONTRACT_ADVISOR_API v2.25](../contracts/CONTRACT_ADVISOR_API.md)；运行环境是否已升级以实际部署版本为准。
 
 ## 1. 背景
 
@@ -249,7 +249,7 @@ CREATE INDEX auto_online_audit_meeting ON auto_online_audit(open_id, vc_meeting_
 | T77.6 | 无会话通知与 `GET /auto/status`（已完成） | 无会话授权链接按 owner/提供方/时间窗去重；状态包含模式、会议、原因、重开目标和可切换标志；Bot 持久化操作接入模式切换与重开 |
 | T77.7 | Bot 与模式权限门禁（已完成） | 模式指令、自动列表/状态/重开、自然语言分流、supervisor 双端门禁、「下线」后果文案与无会话授权卡；切会结束通知送达订阅者 |
 | T77.8 | 客户端 | `activation=auto` 自动重连；本地提示；三平台发版 |
-| T77.9 | Admin 与契约文档 | 角标与只读审计；STATE_MACHINES v2.5；CONTRACT_ADVISOR_API bump；REQUIREMENTS 补自动模式 |
+| T77.9 | Admin 与契约文档（已完成） | 手动/自动及会议类型展示、只读近期审计；GUI 来源字段；STATE_MACHINES v2.5、API v2.25、REQUIREMENTS v0.8 |
 | T77.10 | 验收与上线 | §9 矩阵全部通过；面向现有用户上线并观察一周 |
 
 ## 9. 验收矩阵

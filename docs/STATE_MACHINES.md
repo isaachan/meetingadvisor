@@ -1,5 +1,7 @@
 # 状态机规格 · 会话与订阅（v2 冻结）
 
+> **v2.5（2026-12-21，T77 / schema v18）**：新增用户手动/自动激活模式与 `sessions.activation`。默认手动；本人名下有未结束会话（含 supervisor）时禁止修改模式。自动模式禁用全部 supervisor 用户能力。自动日历/即时建会经在会证明及目标 VC 绑定后直接 running；自动历史阻止 watcher 重建，显式重新上线创建新 session。规则 A 及多设备已知限制见 [T77](plans/AUTO_ONLINE.md)。
+
 > **v2（2026-11-16，SM-01）**：落实 [REQUIREMENTS v0.4](REQUIREMENTS.md) 与 [SERVICE_STATE_MACHINES_V2](SERVICE_STATE_MACHINES_V2.md)/[DOMAIN_MODEL_V2](DOMAIN_MODEL_V2.md) 的业务口径（决策记录见 [TODO_STATEM_MACHINES](../TODO_STATEM_MACHINES.md) SM-00）。v1 的 `recording` 更名 `running` 并新增 `paused`；订阅新增 `expired`/`subscriber_cancelled`/`owner_revoked` 且撤销后可重申；会话按会议实例唯一；draining 有绝对截止时间。本文是 advisor 实现与测试的对照规格；API 错误码见 [CONTRACT_ADVISOR_API](contracts/CONTRACT_ADVISOR_API.md) §1.1；ingest 侧错误码见 [CONTRACT_RECORDER_STREAM](contracts/CONTRACT_RECORDER_STREAM.md) §3.4。变更需同步本文与两侧契约。
 >
 > **v2.1（2026-11-25）**：推翻「每实例一生一个 session / 误结束不可逆」——实例唯一性改为**仅约束未结束会话**；`ended` 后可在本场日历时间窗内重新入会（新建独立 session，见 §1.4）。draining 期间仍拒绝重开。schema v12 把实例键与 VC id 的唯一索引改为 partial（非 ended）。
@@ -22,7 +24,7 @@
 
 ## 1. 会话状态机
 
-状态集：`waiting` / `running` / `paused` / `draining` / `ended`。`ended` 终态。日历建会成功即 `waiting`，不等待 GUI 或模型健康；目标 VC 绑定及在会证据确认后才 `running`。
+状态集：`waiting` / `running` / `paused` / `draining` / `ended`。`ended` 终态。手动日历建会成功即 `waiting`，不等待 GUI 或模型健康；目标 VC 绑定及在会证据确认后才 `running`。自动会话在创建前已确认在会并绑定目标 VC，直接进入 `running`。
 
 | # | 从 | 迁移 | 触发 | 守卫 / 副作用 |
 |---|---|---|---|---|
@@ -30,7 +32,7 @@
 | W1 | `waiting` | → `running` | 确认目标场次并绑定 VC、确认 owner present | 原子写首次 `activated_at` 和无音频起点；通知开始服务 |
 | W2 | `waiting` | → `draining` | 用户取消 / 管理员结束 / 可靠目标 ended / 等待窗口过期 | 关闭采集入口；沿用排空及 claim 释放流程 |
 | S2 | `running` | → `paused` | 确认 owner **在会→离会**（§4 观测输入） | 仅 session owner；创建时未入会/在会未知/查询失败/音频中断/GUI 停录均不算离会。副作用见 §1.2 |
-| S3 | `paused` | → `running` | 确认**同一** owner 回会 | 沿用同一 session、订阅与上下文；不自动重开采集（已定：手动）；恢复后新字幕正常驱动新决策 |
+| S3 | `paused` | → `running` | 确认**同一** owner 回会 | 沿用同一 session、订阅与上下文；manual 会话仍手动重开采集，auto 会话在本机飞书在会时自动重连；恢复后新字幕正常驱动新决策。多设备多条 owner 记录仍可能 unknown，不保证恢复 |
 | S4 | `running`/`paused` | → `draining` | owner `end` / admin end / 确认会议结束 / 900 秒无真实音频 | 写绝对 `drain_deadline_at`；拒新源、新订阅、新模型任务；900 秒在 paused 下**连续计时不冻结**；本 session 结束不可逆（实例可在其 ended 后重开，§1.4） |
 | S5 | `draining` | → `ended` | 排空条件全部满足（§2） | 监督器自动；释放全部 claim；吊销流令牌 |
 | S6 | `draining` | → `ended` | `drain_deadline_at` 到达仍有未完成项 | 强制收尾（§1.3）；写诊断记录；释放全部 claim |
@@ -38,6 +40,7 @@
 
 - 幂等：重复 `end` 回显当前 phase；`paused`/`draining`/`ended` 无任何用户操作可逆向。
 - `running → ended` 不允许（必须经 draining；旧 v1 的瞬时合并路径废除，S5 可即时达成等价效果）。
+- 自动路径的 S2 新增规则 A 证据：连续 K 次在会列表有同一 Y 而无 X，Y 不合格时暂停 X；Y 合格时预校验后走 S4 → 立即 S6，再创建 Y。事务内重查来源及目标冲突；查询失败重置连续证据。自动建会时写入已确认 present，使后续离会转变有效。
 
 ### 1.1 900 秒无音频规则（唯一业务定值）
 

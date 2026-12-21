@@ -292,6 +292,7 @@ class AutoOnlineWatcher:
         elif owner not in self.store.auto_online.online_owners(now=self.clock()):
             reason = 'client_offline'
         meetings = []
+        unique = sum(bool(result.get('binding')) for result in state.get('meetings', [])) == 1
         for result in state.get('meetings', []):
             binding = result.get('binding')
             key = instance_key(binding) if binding else None
@@ -299,7 +300,7 @@ class AutoOnlineWatcher:
                 'vc_meeting_id': result['meeting_id'], 'instance_key': key,
                 'title': binding['title'] if binding else result.get('title', ''),
                 'reason': result['reason'],
-                'can_restart': bool(enabled and not sessions and binding and
+                'can_restart': bool(enabled and unique and not sessions and binding and
                     self.store.auto_online.history(owner, key, result['meeting_id']))})
         return {'auto_online': enabled, 'reason': reason,
             'observed_at': state.get('observed_at'), 'can_change_mode': not sessions,

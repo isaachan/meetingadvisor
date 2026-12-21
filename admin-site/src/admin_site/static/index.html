@@ -119,6 +119,9 @@
       <tbody id="session-rows"></tbody>
     </table>
     <div id="empty" class="hidden">暂无会话</div>
+    <details><summary>近期自动上线审计（只读）</summary>
+      <pre id="auto-audit" style="white-space:pre-wrap"></pre>
+    </details>
   </section>
 
   <section id="view-grants" class="hidden">
@@ -220,7 +223,9 @@ async function loadSessions(manual) {
     tr.innerHTML =
       `<td class="mono">${s.session_id}</td>` +
       `<td class="mono">${s.meeting_no || '—'}</td>` +
-      `<td class="title">${s.is_supervisor_session ? '[Supervisor] ' : ''}${escapeHtml(s.title || '')}</td>` +
+      `<td class="title">${s.is_supervisor_session ? '[Supervisor] ' : ''}${escapeHtml(s.title || '')}` +
+      `<br><span class="badge">${s.activation === 'auto' ? '自动' : '手动'}</span> ` +
+      `<span class="muted">${s.meeting_kind === 'instant' ? '即时会议' : '日历会议'}</span></td>` +
       `<td><span class="badge ${s.phase}">${s.phase}</span></td>` +
       ownerCell(s) +
       organizerCell(s) +
@@ -235,6 +240,9 @@ async function loadSessions(manual) {
     tbody.appendChild(tr);
   }
   $('empty').classList.toggle('hidden', rows.length > 0);
+  $('auto-audit').textContent = (data.auto_online_audit || []).map(a =>
+    `${fmtTs(a.created_ns / 1e9)} ${a.open_id} ${a.action} ${a.reason} ${a.meeting_no || ''} ${a.session_id || ''}`
+  ).join('\n') || '暂无自动上线审计';
   for (const btn of tbody.querySelectorAll('button[data-end]')) {
     btn.onclick = () => endSession(btn.dataset.end, btn.dataset.title);
   }

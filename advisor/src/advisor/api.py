@@ -488,6 +488,8 @@ class AdvisorApi:
                     for r in reversed(by_session.get(s['session_id'], []))]
             items.append({'session_id': s['session_id'],
                           'owner_open_id': s['owner_open_id'],
+                          'activation': s['activation'],
+                          'meeting_kind': 'instant' if s['event_calendar_id'] == ADHOC_CALENDAR_ID else 'calendar',
                           'is_supervisor_session': bool(s['is_supervisor_session']),
                           'owner_name': owner.get('name'),
                           'owner_email': owner.get('email'),
@@ -502,7 +504,7 @@ class AdvisorApi:
                           'drain_forced_reason': (diagnostics or {}).get('reason'),
                           'nsdp_hold': bool(s['nsdp_hold']),
                           'subscriptions': subs})
-        return {'sessions': items}
+        return {'sessions': items, 'auto_online_audit': self.store.auto_online.recent()}
 
     def admin_end_session(self, session_id):
         """Ops stop: owner check and NSDP gate intentionally bypassed."""
@@ -741,6 +743,7 @@ class AdvisorApi:
                         'mic': False}
             items.append({'session_id': s['session_id'], 'meeting_no': s['meeting_no'],
                           'title': s['title'], 'phase': s['phase'],
+                          'activation': s['activation'],
                           'started_at': s['started_at'],
                           'is_supervisor_session': bool(s['is_supervisor_session']),
                           'recorder_command_args': args})

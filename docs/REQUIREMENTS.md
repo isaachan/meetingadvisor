@@ -4,7 +4,9 @@
 
 > 2026-11-30：Bot 新版交互、两小时 context 与可靠通知已实现，详细行为见 [BOT_DIALOGUE.md](plans/BOT_DIALOGUE.md)。业务权限、会议／订阅状态机沿用本文，入口统一改为卡片与限定业务范围的自然语言。
 
-# 产品需求 · v0.7（T39 使用模式）
+# 产品需求 · v0.8（T77 自动上线）
+
+> **v0.8（2026-12-21，T77）**：手动/自动激活模式互斥，默认手动；有本人名下未结束会参谋会话时禁止修改模式，包含 waiting、paused、draining 与 supervisor。自动模式禁用全部 supervisor 用户能力。客户端在线时由 advisor 共享 watcher 轮询本人在会列表，唯一合格的本人组织/主持会议自动上线（含即时会议），绑定 VC 后直接 running；手动上线保留原流程。自动会话结束后本场不再自动建会，用户可显式重新上线；客户端对自动会话在本机飞书在会时退避重连并提示。账号级在会证据不能证明采集电脑位于目标会议，多设备暂停/恢复问题因缺少必要权限作为 known issue 留给 T74。详细决策、验收与实施进度见 [T77 PRD](plans/AUTO_ONLINE.md)，本条覆盖下文冲突的历史描述。
 
 状态：T39 的 v0.7 模式隔离已实施；其余历史草案条款与现行实现冲突处仍以 [STATE_MACHINES](STATE_MACHINES.md) 等契约为准。人物与场景是本文的核心；目标状态机和角色关系见 [SERVICE_STATE_MACHINES_V2](SERVICE_STATE_MACHINES_V2.md)、[DOMAIN_MODEL_V2](DOMAIN_MODEL_V2.md)。
 修订：v0.2 重写 S1 为"bot 指令驱动"流程（OAuth 上云、命令下发、自动 consume）；v0.3 评审修订：删除暂停/恢复辅助、订阅 revoked 定为终态、draining/ended 拒新订阅、命令模板修正（mic 默认关、明文 ws）、授权链接统一经 advisor 下发、材料来源定为建会时从日历事件描述自动带出；v0.4 业务调整：新增小C与 S6、区分飞书角色与 advisor session owner，增加自动 paused、同会唯一/用户单会归属、订阅者取消后重新申请；v0.5（2026-11-25）推翻"误结束不可逆"：实例唯一性只约束未结束 session，ended 后可在本场时间窗内重新入会（新建 session、不继承旧订阅）；v0.6（2026-11-29）支持即时会议（无日历事件）：日历未命中时，以 VC 实时会议证明本人在会并具备主持人在会/名单内 supervisor 资格后建会，采集绑定 `adhoc/<vc_meeting_id>`、实例以 VC 会议 ID 锚定。v0.7（2026-12-07）按 T39 将小C独立为 session 使用模式，正常业务不再承担 supervisor fallback。

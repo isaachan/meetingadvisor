@@ -1,3 +1,5 @@
+> **v2.25（2026-12-21，T77）**：新增互斥手动/自动激活模式及 §14 自动上线控制面。会话来源 `activation=manual|auto`，GUI/owner 状态/Admin 响应追加该字段；自动建会（含显式重开）须先证明在会并绑定目标 VC，直接 `running`。有未结束会话禁止修改模式；自动模式禁用全部 supervisor 用户能力。默认手动，历史数据回填 manual；schema v18。客户端自动会话支持本机在会时退避重连及本地提示，多设备限制见 T77 known issue。
+
 > **v2.24（2026-12-18，T75）**：日历 session 创建返回 phase=waiting、recorder_command_args=null、waiting_deadline_at（权威排期结束+30分钟）。可靠绑定目标会议后才 running；GET /gui/sessions 仅 running 返回采集参数。waiting 不接受新订阅，可取消、恢复与查询；错误/未知观测不激活。
 
 > **T39 / v2.16（2026-12-07）实施契约**：使用模式取代账号角色决定 session 归属。新增 `POST /supervisor/sessions` 与 `GET /supervisor/sessions?owner_open_id=...`，请求、凭据门和 session 响应沿用 §2／§3，新增 boolean `is_supervisor_session`。普通 `/sessions` 创建及 owner 列表仅正常模式，不再回退 supervisor 授权。专用创建先验 enabled 名单（失败 409 `not_supervisor`），再验证日历邀请或即时在会证明；即使 owner 是组织者也不跳过名单。模式不能由普通请求字段指定。正常实例唯一及人员 claims 保留；supervisor 按 owner+实例独立唯一、不占正常 claims、不支持订阅（409 `subscription_not_supported`）。GUI 返回全部本人会话，多候选沿用现有行为；owner 可查看和结束撤权前会话。响应、通知及 outbox 带模式；统计只含 false，迁移历史全部 false。详细规则与旧条款差异见 [T39 方案](../plans/SUPERVISOR_SESSION_ISOLATION.md)。下文历史版本描述中“小C fallback／单人单会话／VC 全局唯一”由本条取代。
@@ -590,3 +592,38 @@ T39：原有 ended／真实音频条件不变，只增加 `is_supervisor_session
 旧客户端会忽略未知 waiting 行，但仅 running 获取采集参数的行为兼容：绑定后仍自动发现/开录；不要求本轮发布客户端。若新版客户端展示 waiting，应显示“等待进入目标会议”并禁用开始采集。等待期间不得缓存音频并在绑定后补传。
 
 `GET /sessions/{id}/status`（v2.24）追加 `meeting_instance_key`、`waiting_deadline_at`、`binding_alternatives`，Bot 的“当前状态”据此恢复等待选择卡片，即使首次通知未送达也可操作。
+
+## 14. 自动上线控制面（v2.25，T77）
+
+- 用户偏好默认手动；只经 Bot 持久化操作修改。`sessions.activation` 由 advisor 写入，不接受调用者指定；历史行均为 `manual`。手动 `POST /sessions` 及 supervisor 用户 API 要求手动模式，失败 `409 manual_mode_required`；自动内部建会和 `restart_auto` 要求自动模式，失败 `409 auto_mode_required`。
+- `waiting/running/paused/draining` 任意本人 owner 会话（含 supervisor）阻止修改模式，返回 `409 mode_change_blocked`。同模式重复设置幂等无变更。模式、占位与历史检查和建会插入在同一事务；远端查询在事务外完成。旧卡片、排队操作、直接 API 均不能绕过。
+- 自动创建先验证本人组织/主持、账号在会、目标唯一、凭据与日历 occurrence；绑定 `vc_meeting_id` 后直接 `running`。日历读取完整分页，失败/不完整不回退 adhoc。按实例键或 VC ID 任一命中历史 auto 行阻止 watcher 重建（`auto_already_activated`）；manual 历史不阻止。
+
+### 14.1 查询状态
+
+`GET /auto/status?owner_open_id=...`（Bot 内部）返回：
+
+- `auto_online: bool`、`reason: string`、`observed_at: number|null`、`can_change_mode: bool`。
+- `sessions[]`：本人未结束会话的 `session_id/meeting_no/title/phase/activation/vc_meeting_id/meeting_instance_key/is_supervisor_session`，不返回流令牌。
+- `meetings[]`：已发现会议的 `meeting_no/vc_meeting_id/title/reason/instance_key/can_restart`；只有当前唯一合格目标、无未结束会话且存在自动历史时可显式重新上线，执行时重新验证。
+- 原因包括 `client_offline`、`missing_scope`、`authorization_required`、`not_host`、`not_organizer`、`meeting_too_large`、`meeting_ambiguous`、`outside_window`、`presence_unknown`、`calendar_not_resolved`、`auto_already_activated`、`discovering`、`not_in_meeting`、`session_active`、`paused`、`running`；临时错误不写终局分类。
+- `GET /meetings` 顶层追加 `auto_online`，每场追加 `auto_reason`，已发现的可重开场次附 `can_restart/vc_meeting_id`。
+- `GET /supervisor/meetings?owner_open_id=...` 沿用会议列表返回形状，服务端检查手动模式。所有 supervisor 用户能力在自动模式均拒绝。
+
+### 14.2 Bot 操作与通知
+
+沿用 §11 的 `operation_id/actor/action/arguments`、指纹与持久化效果语义：
+
+| action | arguments | 行为 |
+|---|---|---|
+| `set_auto_mode` | `{enabled: bool}` | 检查未结束会话后写偏好与审计 |
+| `restart_auto` | `{vc_meeting_id, instance_key, meeting_no?}` | 重新分类及证明在会，经内部自动入口创建 running；仅豁免自动历史门禁；目标变化返回 stale_card，同一 operation 不重复建会 |
+| `switch_manual_join` | `{meeting_no, password?, instance_key?}` | 检查 D1 后切手动，再执行普通建会；失败不假报上线成功 |
+
+新增 `auto_online.created`、`auto_online.switched`、`auto_online.switch_failed` 通知。创建/切会通知带会议名、会议号、session_id 与「下线」动作，不声称客户端已开始采集。规则 A 切会时，旧会话订阅者仍收到 session.ended。`authorization.notice` 允许无 session_id，按 owner+提供方+时间窗去重，附重新授权链接。
+
+### 14.3 GUI 与 Admin
+
+`GET /gui/sessions` 每项追加 `activation=manual|auto`；旧字段、running 才给采集参数及多会话停采行为不变。缺少 activation 的旧响应按 manual 处理。auto 会话在客户端自动连接偏好启用、本机飞书确认在会且唯一 running 时，可退避自动重连；paused/draining 停传。首次自动连接显示本地已自动上线提示。仅能确认本机飞书在会，不能确认目标会议身份，设备级限制见 T74。
+
+`GET /admin/sessions` 每项追加 `activation/meeting_kind`，顶层追加近期 `auto_online_audit[]`，只读；审计不含 token、会议标题和参会人明细。自动会话属于正常模式，官网统计自然包含。
