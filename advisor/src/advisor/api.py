@@ -282,11 +282,14 @@ class AdvisorApi:
     def list_mode_sessions(self, owner, *, is_supervisor_session):
         if not isinstance(owner, str) or not owner:
             raise ApiError(400, 'bad_message', 'owner_open_id required')
+        if is_supervisor_session:
+            self.supervisor_sessions.require_manual(owner)
         sessions = self.store.list_sessions(owner, is_supervisor_session=is_supervisor_session)
         return {'sessions': [{'session_id': s['session_id'], 'meeting_no': s['meeting_no'],
                               'title': s['title'], 'phase': s['phase'],
                               'instance_key': s['meeting_instance_key'],
                               'is_supervisor_session': bool(s['is_supervisor_session']),
+                              'activation': s['activation'],
                               'started_at': s['started_at']} for s in sessions]}
 
     def public_stats(self):
@@ -305,6 +308,8 @@ class AdvisorApi:
             result = self.store.status(session_id, now=self.clock())
         except StorageError:
             raise ApiError(404, 'not_found', 'unknown session') from None
+        if result.get('is_supervisor_session'):
+            self.supervisor_sessions.require_manual(result['owner_open_id'])
         for sub in result.get('subscriptions', []):
             try:
                 profile = self.auth.user_profile(sub['subscriber_open_id']) or {}
@@ -321,6 +326,8 @@ class AdvisorApi:
             raise ApiError(404, 'not_found', 'unknown session') from None
         if owner != session['owner_open_id']:
             raise ApiError(409, 'not_owner', 'only the organizer may end this session')
+        if session['is_supervisor_session']:
+            self.supervisor_sessions.require_manual(owner)
         if session['phase'] in ('ended', 'draining'):
             return self._end_response(session)
         updated = self.store.set_phase(session_id, 'draining', now=self.clock(),

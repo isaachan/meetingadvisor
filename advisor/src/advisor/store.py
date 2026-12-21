@@ -462,7 +462,8 @@ class SessionStore:
                        idle_timeout_s=900, now=None, instance_key=None,
                        organizer_open_id=None, vc_meeting_id=None, operation_id=None,
                        is_supervisor_session=False, initial_phase='running',
-                       waiting_deadline_at=None, replace_waiting=None):
+                       waiting_deadline_at=None, replace_waiting=None,
+                       activation='manual', auto_restart=False):
         """STATE_MACHINES v2 S1: non-ended-instance creation with claim checks.
 
         Returns ``(session, existing)``. Raises StateError('session_claimed' |
@@ -475,6 +476,9 @@ class SessionStore:
         owner's own supervisor sessions and skip the claim rule.
         """
         if initial_phase not in ('waiting', 'running'):
+            raise StateError('invalid_state')
+        if activation not in ('manual', 'auto') or (activation == 'auto' and
+                (is_supervisor_session or initial_phase != 'running' or not vc_meeting_id)):
             raise StateError('invalid_state')
         moment = time.time() if now is None else now
         organizer = organizer_open_id or owner_open_id
@@ -493,6 +497,12 @@ class SessionStore:
                     if has_content else None,
                     'description': description, 'documents': documents}
         with self.unit_of_work() as tx:
+            self.auto_online.require_mode(owner_open_id, automatic=activation == 'auto')
+            if activation == 'auto':
+                if tx.sessions.list_active(owner_open_id):
+                    raise StateError('claim_conflict')
+                if not auto_restart and self.auto_online.history(owner_open_id, key, vc_meeting_id):
+                    raise StateError('auto_already_activated')
             previous = None
 
             def save_effect(identifier):
@@ -562,7 +572,7 @@ class SessionStore:
                     created_ns=int(moment * 1_000_000_000), started_at=moment,
                     idle_timeout_s=idle_timeout_s, vc_meeting_id=vc_meeting_id,
                     is_supervisor_session=is_supervisor_session, initial_phase=initial_phase,
-                    waiting_deadline_at=waiting_deadline_at)
+                    waiting_deadline_at=waiting_deadline_at, activation=activation)
             except sqlite3.IntegrityError:
                 raise StateError('session_claimed') from None
             if not is_supervisor_session:
@@ -570,6 +580,15 @@ class SessionStore:
                                    now_ns=int(moment * 1_000_000_000))
             tx.ingest.insert_material(session_id, encode(material),
                                       now_ns=int(moment * 1_000_000_000))
+            if activation == 'auto':
+                tx.sessions.record_observation(session_id, presence='present', observed_at=moment)
+                self.auto_online.audit_in(tx, owner_open_id,
+                    'restarted' if auto_restart else 'created', 'user' if auto_restart else 'watcher',
+                    now=moment, meeting_no=meeting_no, vc_meeting_id=vc_meeting_id,
+                    session_id=session_id)
+                emit(tx, 'auto_online.created', [owner_open_id], {
+                    'session_id': session_id, 'meeting_no': meeting_no, 'title': title,
+                    'activation': 'auto'}, session_id=session_id, now=moment)
             save_effect(session_id)
         return self.session(session_id), False
 
@@ -604,6 +623,8 @@ class SessionStore:
                          operation_id=None, now):
         with self.unit_of_work() as tx:
             session = self._require_waiting(tx, session_id, owner, instance_key, now)
+            if session['is_supervisor_session']:
+                self.auto_online.require_mode(owner, automatic=False)
             if cancel:
                 self._finish_waiting(tx, session, now, 'waiting_cancelled')
             result = {'session_id': session_id, 'title': session['title'],

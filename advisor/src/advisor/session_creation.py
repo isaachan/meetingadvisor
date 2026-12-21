@@ -36,6 +36,10 @@ class SessionCreator:
                 or not meeting_no.isdigit() or not 6 <= len(meeting_no) <= 12:
             raise ApiError(400, 'bad_message', 'owner_open_id and meeting_ref.no required')
 
+        try:
+            self.store.auto_online.require_mode(owner, automatic=False)
+        except StateError as exc:
+            raise state_error(exc) from None
         self._gate_join_credentials(owner, meeting_no)
         try:
             binding = self.calendar.validate(owner, meeting_ref)
@@ -60,7 +64,24 @@ class SessionCreator:
                 raise ApiError(409, 'stale_card', 'target VC occurrence changed')
             binding = {**binding, 'vc_meeting_id': live['vc_meeting_id']}
 
-        expected_instance = meeting_ref.get('instance_key')
+        return self._create_bound(body, owner, meeting_no, binding,
+                                  is_supervisor_session=is_supervisor_session,
+                                  replace_waiting=replace_waiting)
+
+    def create_automatic(self, owner, binding, *, operation_id=None, restart=False,
+                         expected_instance=None):
+        """Create from freshly verified VC/calendar evidence, bypassing manual validation."""
+        if not binding.get('vc_meeting_id') or not binding.get('organizer_ok'):
+            raise ApiError(409, 'not_organizer', 'verified organizer presence is required')
+        meeting_no = binding['meeting_no']
+        self._gate_join_credentials(owner, meeting_no)
+        body = {'meeting_ref': {'instance_key': expected_instance}, '_bot_operation_id': operation_id}
+        return self._create_bound(body, owner, meeting_no, binding,
+                                  activation='auto', auto_restart=restart)
+
+    def _create_bound(self, body, owner, meeting_no, binding, *, is_supervisor_session=False,
+                      replace_waiting=None, activation='manual', auto_restart=False):
+        expected_instance = (body.get('meeting_ref') or {}).get('instance_key')
         actual_instance = meeting_instance_key(
             meeting_no, binding['event_calendar_id'], binding['event_id'], binding.get('start') or 0)
         if expected_instance and expected_instance != actual_instance:
@@ -84,7 +105,7 @@ class SessionCreator:
                 initial_phase='running' if binding.get('vc_meeting_id') else 'waiting',
                 waiting_deadline_at=(binding['end'] + 1800 if binding.get('end')
                                      and not binding.get('vc_meeting_id') else None),
-                replace_waiting=replace_waiting)
+                replace_waiting=replace_waiting, activation=activation, auto_restart=auto_restart)
         except StateError as exc:
             failure = state_error(exc)
             if failure.code == 'claim_conflict':
@@ -126,6 +147,7 @@ class SessionCreator:
             'started_at': session['started_at'], 'existing': existing,
             'waiting_deadline_at': session['waiting_deadline_at'],
             'is_supervisor_session': bool(session['is_supervisor_session']),
+            'activation': session['activation'],
             'recorder_command_args': {
                 'session': session['session_id'],
                 'event': f"{session['event_calendar_id']}/{session['event_id']}",

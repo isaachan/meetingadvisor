@@ -382,20 +382,21 @@ class SessionRepository:
                material_state: str, created_ns: int, started_at: float,
                idle_timeout_s: int, vc_meeting_id: str | None,
                is_supervisor_session: bool = False, initial_phase: str = 'running',
-               waiting_deadline_at: float | None = None) -> None:
+               waiting_deadline_at: float | None = None, activation: str = 'manual') -> None:
         self.connection.execute(
             '''INSERT INTO sessions(
                    session_id,owner_open_id,meeting_no,title,
                    event_calendar_id,event_id,meeting_instance_key,phase,
                    stream_token,organizer_open_id,material_version,
                    material_state,created_ns,started_at,last_audio_at,
-                   idle_timeout_s,vc_meeting_id,is_supervisor_session,activated_at,waiting_deadline_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                   idle_timeout_s,vc_meeting_id,is_supervisor_session,activated_at,waiting_deadline_at,
+                   activation)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
             (session_id, owner_open_id, meeting_no, title[:200],
              event_calendar_id, event_id, instance_key, initial_phase, stream_token, organizer_open_id,
              material_version, material_state, created_ns, started_at, started_at,
              idle_timeout_s, vc_meeting_id, int(is_supervisor_session),
-             started_at if initial_phase == 'running' else None, waiting_deadline_at))
+             started_at if initial_phase == 'running' else None, waiting_deadline_at, activation))
 
     def phase(self, session_id: str) -> str | None:
         row = self.connection.execute(

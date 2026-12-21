@@ -6,7 +6,7 @@ shared ``SessionCreator`` does everything that follows admission.
 import logging
 
 from .auth_client import AuthUnavailable
-from .errors import ApiError
+from .errors import ApiError, StateError, state_error
 
 LOG = logging.getLogger(__name__)
 
@@ -23,11 +23,18 @@ class SupervisorSessionUseCase:
         owner = body.get('owner_open_id')
         if not isinstance(owner, str) or not owner:
             raise ApiError(400, 'bad_message', 'owner_open_id required')
+        self.require_manual(owner)
         # Check before any reuse or credentials prompt. Revocation blocks new
         # requests, while completed technical operation replays remain stable.
         if owner not in self.store.enabled_supervisor_open_ids():
             raise ApiError(409, 'not_supervisor', 'supervisor grant required')
         return self.creator.create(body, admission=self.admit, is_supervisor_session=True)
+
+    def require_manual(self, owner):
+        try:
+            self.store.auto_online.require_mode(owner, automatic=False)
+        except StateError as exc:
+            raise state_error(exc) from None
 
     def admit(self, owner, binding):
         attendees = binding.get('attendees') or set()
