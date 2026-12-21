@@ -638,6 +638,28 @@ class ChatExpansionTests(unittest.TestCase):
         self.assertIn(f'{instance_path}/chat_x/chat_members', http.calls)
 
 
+class AutomaticCalendarTests(unittest.TestCase):
+    def test_automatic_snapshot_reads_later_pages_without_manual_validate(self):
+        scripted = pages([])
+        scripted['/open-apis/calendar/v4/calendars/cal_x/events'] = lambda req: (
+            {'items': [event()], 'has_more': False} if 'page_token=next' in req.full_url else
+            {'items': [], 'has_more': True, 'page_token': 'next'})
+        validator = FeishuCalendarValidator(FakeAuth(), opener=FakeHTTP(scripted), clock=lambda: NOW)
+        rows = validator.automatic_snapshot('ou_A')
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0]['organizer_ok'])
+        self.assertEqual(rows[0]['description'], '材料内容')
+
+    def test_incomplete_pagination_never_becomes_calendar_miss(self):
+        scripted = pages([])
+        scripted['/open-apis/calendar/v4/calendars/cal_x/events'] = {
+            'items': [], 'has_more': True, 'page_token': 'same'}
+        validator = FeishuCalendarValidator(FakeAuth(), opener=FakeHTTP(scripted), clock=lambda: NOW)
+        with self.assertRaises(CalendarError) as raised:
+            validator.automatic_snapshot('ou_A')
+        self.assertEqual(raised.exception.code, 'calendar_incomplete')
+
+
 class LiveMeetingTests(unittest.TestCase):
     """Instant meetings have no calendar event; VC user reads are the proof."""
 

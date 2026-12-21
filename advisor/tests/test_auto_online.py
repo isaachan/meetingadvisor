@@ -1,0 +1,168 @@
+import unittest
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from advisor.auto_online import AutoOnlineWatcher, UserSchedule
+from advisor.errors import CalendarError
+from advisor.session_creation import SessionCreator
+from advisor.store import SessionStore
+from advisor.vc_presence import ObservationUnavailable
+
+
+class Auth:
+    def get_token(self, owner):
+        return {}
+
+    def get_jira_token(self, owner):
+        return {}
+
+
+class Presence:
+    def __init__(self):
+        self.meetings = [{'meeting_id': 'vc-1', 'meeting_no': '123456789'}]
+        self.detail = {'meeting_no': '123456789', 'status': 2, 'host_user': {'id': 'owner'},
+                       'participants': [{'id': 'owner', 'status': 2}], 'start_time': '10000'}
+        self.failure = None
+        self.calls = []
+
+    def active(self, owner):
+        self.calls.append(owner)
+        if self.failure:
+            raise self.failure
+        return deepcopy(self.meetings)
+
+    def details(self, owner, vc_id):
+        return deepcopy(self.detail)
+
+    def identities(self, owner):
+        return {'owner'}
+
+
+class Calendar:
+    def __init__(self):
+        self.bindings = []
+        self.failure = None
+        self.calls = 0
+
+    def automatic_snapshot(self, owner):
+        self.calls += 1
+        if self.failure:
+            raise self.failure
+        return deepcopy(self.bindings)
+
+
+class AutoOnlineTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / 'advisor.sqlite3'
+        SessionStore.initialize(self.path)
+        self.store = SessionStore(self.path)
+        self.addCleanup(lambda: self.store.close())
+        self.now = 10000
+        self.calendar, self.presence = Calendar(), Presence()
+        self.creator = SessionCreator(self.store, auth=Auth(), calendar=None,
+            ingest_url='ws://local', clock=lambda: self.now, idle_timeout_s=lambda: 900,
+            start_session=lambda sid: None)
+        self.watcher = self.make_watcher()
+        self.store.auto_online.set_mode('owner', True, now=self.now)
+
+    def make_watcher(self):
+        return AutoOnlineWatcher(self.store, self.creator, self.calendar, self.presence,
+                                  clock=lambda: self.now, jitter=lambda: 0)
+
+    def tick(self):
+        self.watcher._poll('owner', self.watcher._schedules.setdefault('owner', UserSchedule()))
+
+    def finish(self):
+        sid = self.store.list_sessions('owner')[0]['session_id']
+        self.store.set_phase(sid, 'draining', now=self.now)
+        self.store.force_end(sid, now=self.now)
+        return sid
+
+    def calendar_meeting(self, *, start=9900, end=11000):
+        return {'meeting_no': '123456789', 'event_calendar_id': 'cal', 'event_id': 'cal/event',
+                'title': 'calendar', 'organizer_ok': True, 'organizer': 'owner',
+                'kind': 'calendar', 'description': 'materials', 'start': start, 'end': end}
+
+    def test_instant_and_calendar_create_running_with_correct_binding(self):
+        for calendar in (False, True):
+            with self.subTest(calendar=calendar):
+                if calendar:
+                    self.presence.meetings[0]['meeting_id'] = 'vc-2'
+                    self.calendar.bindings = [self.calendar_meeting()]
+                self.tick()
+                row = self.store.list_sessions('owner')[0]
+                self.assertEqual(row['phase'], 'running')
+                self.assertEqual(row['event_calendar_id'], 'cal' if calendar else 'adhoc')
+                self.finish()
+
+    def test_outside_window_is_not_terminal_and_never_adhoc(self):
+        self.calendar.bindings = [self.calendar_meeting(start=self.now + 1900)]
+        self.tick()
+        self.assertEqual(self.store.list_sessions('owner'), [])
+        self.assertEqual(self.store.auto_online.classifications('owner'), {})
+        self.now += 101
+        self.tick()
+        self.assertEqual(self.store.list_sessions('owner')[0]['event_calendar_id'], 'cal')
+
+    def test_calendar_miss_refreshes_and_transient_failure_does_not_classify(self):
+        self.calendar.failure = CalendarError('auth_unavailable')
+        self.tick()
+        self.assertEqual(self.store.auto_online.classifications('owner'), {})
+        self.calendar.failure = None
+        self.calendar.bindings = [self.calendar_meeting()]
+        self.tick()
+        self.assertEqual(self.store.auto_online.classifications('owner'), {'vc-1': 'calendar:eligible'})
+
+    def test_not_host_is_terminal_even_after_host_transfer_and_restart(self):
+        self.presence.detail['host_user']['id'] = 'other'
+        self.tick()
+        self.presence.detail['host_user']['id'] = 'owner'
+        self.watcher = self.make_watcher()
+        self.tick()
+        self.assertEqual(self.store.list_sessions('owner'), [])
+
+    def test_two_eligible_candidates_do_not_create(self):
+        self.presence.meetings.append({'meeting_id': 'vc-2', 'meeting_no': '123456789'})
+        self.tick()
+        self.assertEqual(self.store.list_sessions('owner'), [])
+        self.assertEqual(self.watcher._states['owner']['reason'], 'meeting_ambiguous')
+
+    def test_history_survives_watcher_and_advisor_restart(self):
+        self.tick()
+        self.finish()
+        self.store.close()
+        self.store = SessionStore(self.path)
+        self.creator.store = self.store
+        self.watcher = self.make_watcher()
+        self.tick()
+        self.assertEqual(self.store.list_sessions('owner'), [])
+        self.assertEqual(self.watcher._states['owner']['reason'], 'auto_already_activated')
+
+    def test_fast_confirmation_idle_schedule_and_backoff(self):
+        schedule = UserSchedule()
+        self.watcher._poll('owner', schedule)
+        self.assertEqual(schedule.next_at, self.now + 5)
+        self.now += 31
+        self.watcher._poll('owner', schedule)
+        self.assertEqual(schedule.next_at, self.now + 60)
+        self.presence.failure = ObservationUnavailable(http_status=429)
+        for expected in (5, 10, 20, 40, 80, 120):
+            self.watcher._poll('owner', schedule)
+            self.assertEqual(schedule.next_at, self.now + expected)
+
+    def test_offline_and_manual_users_are_not_polled(self):
+        self.watcher.run_due()
+        self.assertEqual(self.presence.calls, [])
+
+    def test_explicit_restart_revalidates_and_preserves_calendar_binding(self):
+        self.calendar.bindings = [self.calendar_meeting()]
+        self.tick()
+        old = self.store.list_sessions('owner')[0]
+        self.finish()
+        result = self.watcher.restart('owner', vc_meeting_id='vc-1',
+            expected_instance=old['meeting_instance_key'], operation_id=None)
+        self.assertEqual((result['phase'], result['activation']), ('running', 'auto'))
+        self.assertEqual(self.store.session(result['session_id'])['event_calendar_id'], 'cal')

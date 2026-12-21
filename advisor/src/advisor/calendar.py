@@ -242,6 +242,9 @@ class FeishuCalendarValidator:
             raise CalendarError('outside_window' if candidates
                                 else 'meeting_not_found')
         match, start, end = in_window[0]
+        return self._binding(match, start, end, identities, owner_open_id)
+
+    def _binding(self, match, start, end, identities, owner_open_id, *, attendees_required=True):
         organizer_ok = _organizer_id(match) in identities
         calendar_id = match['_calendar_id']
         raw_id = match['event_id']
@@ -253,7 +256,7 @@ class FeishuCalendarValidator:
         # the per-occurrence attendee list itself (organizers never need it).
         attendees = _attendee_ids(match)
         chats: list[str] = []
-        if not organizer_ok and not attendees:
+        if attendees_required and not organizer_ok and not attendees:
             attendees, chats = self._occurrence_attendees(calendar_id, raw_id,
                                                           owner_open_id)
         # organizer_ok is returned, not raised: the admission decision
@@ -270,6 +273,21 @@ class FeishuCalendarValidator:
                 'caller_ids': set(identities),
                 'start': start,
                 'end': end}
+
+    def automatic_snapshot(self, owner_open_id):
+        """Complete calendar occurrences for automatic classification and scheduling."""
+        now = int(self._clock())
+        identities = self._identities(owner_open_id)
+        events = self._window_events(now, owner_open_id, complete=True)
+        numbers = {_meeting_no(event) for event in events if _meeting_no(event)}
+        bindings = []
+        for number in numbers:
+            for event, start, end in _candidate_occurrences(
+                    events, number, now - LIST_RANGE_SECONDS - 86400, now + LIST_RANGE_SECONDS):
+                bindings.append({**self._binding(event, start, end, identities,
+                                                 owner_open_id, attendees_required=False),
+                                 'meeting_no': number, 'kind': 'calendar'})
+        return bindings
 
     def validate_live(self, owner_open_id, meeting_no):
         """Resolve a live instant meeting that has no calendar event.
@@ -420,25 +438,32 @@ class FeishuCalendarValidator:
                     owner_open_id, pages, seen, types)
         raise CalendarError('calendar_not_found')
 
-    def _window_events(self, now, owner_open_id):
+    def _window_events(self, now, owner_open_id, *, complete=False):
         calendar_id = self._primary_calendar_id(owner_open_id)
         path = EVENTS_PATH.format(calendar_id=parse.quote(calendar_id, safe=''))
-        data = self._data(path, {'start_time': now - LIST_RANGE_SECONDS,
-                                 'end_time': now + LIST_RANGE_SECONDS,
-                                 'page_size': 250}, owner_open_id)
-        items = data.get('items') if isinstance(data, dict) else None
-        if not isinstance(items, list):
-            raise CalendarError('auth_unavailable')
-        events = []
-        for item in items:
-            if not isinstance(item, dict) or _timestamp(item, 'start_time') is None:
-                continue  # all-day/malformed
-            # cancelled items are kept: cancelled exceptions mark deleted
-            # occurrences and must suppress their series slot (consumers
-            # filter cancelled entries themselves)
-            item['_calendar_id'] = calendar_id
-            events.append(item)
-        return events
+        query = {'start_time': now - LIST_RANGE_SECONDS,
+                 'end_time': now + LIST_RANGE_SECONDS, 'page_size': 250}
+        events, seen = [], set()
+        for _page in range(20 if complete else 1):
+            data = self._data(path, query, owner_open_id)
+            if not isinstance(data, dict):
+                raise CalendarError('auth_unavailable')
+            items = data.get('items')
+            if not isinstance(items, list):
+                raise CalendarError('auth_unavailable')
+            for item in items:
+                if not isinstance(item, dict) or _timestamp(item, 'start_time') is None:
+                    continue
+                item['_calendar_id'] = calendar_id
+                events.append(item)
+            if not complete or not data.get('has_more'):
+                return events
+            token = data.get('page_token')
+            if not isinstance(token, str) or not token or token in seen:
+                raise CalendarError('calendar_incomplete')
+            seen.add(token)
+            query['page_token'] = token
+        raise CalendarError('calendar_incomplete')
 
     def _occurrence_attendees(self, calendar_id, event_id, owner_open_id):
         """(user ids, chat attendee ids) on one occurrence's invite list.

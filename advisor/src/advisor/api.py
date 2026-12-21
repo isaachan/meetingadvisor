@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib import parse
 
 from .auth_client import AuthorizationRequired, AuthUnavailable
+from .auto_online import AutoOnlineWatcher
 from .control_api import BotControlApi
 from .errors import ApiError, CalendarError, StateError, StorageError, state_error
 from .gui_policy import GuiPolicy
@@ -165,6 +166,7 @@ class AdvisorApi:
         self.idle_timeout_s = idle_timeout_s
         self._gui_logins: dict = {}
         self._gui_lock = threading.Lock()
+        self.auto_online: AutoOnlineWatcher | None = None
         # Single-process guard: serialize same-key requests so get -> action ->
         # save is one critical section (the DB row itself survives restarts).
         self._idempotency_locks: dict = {}

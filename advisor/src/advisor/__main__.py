@@ -164,6 +164,14 @@ def main() -> None:
                       drain_deadline_s=settings.drain_deadline_s,
                       idle_timeout_s=settings.idle_timeout_s,
                       docs_fetcher=docs_fetcher)
+    auto_watcher = None
+    if args.calendar == 'feishu' and not args.calendar_stub:
+        from .auto_online import AutoOnlineWatcher
+        from .vc_presence import VcPresence
+        auto_watcher = AutoOnlineWatcher(store, api.creation, calendar_validator,
+            VcPresence(auth_client, timeout_s=args.observe_timeout_s))
+        api.auto_online = auto_watcher
+        auto_watcher.start()
     supervisor.start()
     server = build_api_server(api, host=args.api_host, port=args.api_port,
                               gui_policy=gui_policy)
@@ -183,6 +191,8 @@ def main() -> None:
         pass
     finally:
         server.server_close()
+        if auto_watcher is not None:
+            auto_watcher.stop()
         supervisor.stop()
         stop_ingest()
         store.close()
