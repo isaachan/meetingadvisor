@@ -218,7 +218,20 @@ class AutoOnlineTests(unittest.TestCase):
         with patch.object(self.creator, 'check_automatic_credentials',
                           side_effect=ApiError(409, 'authorization_required', 'missing')):
             self.confirm_switch()
-        self.assertEqual(self.store.session(source['session_id'])['phase'], 'running')
+        self.assertEqual(self.store.session(source['session_id'])['phase'], 'paused')
+
+    def test_previously_activated_y_pauses_x_instead_of_ending_or_reopening(self):
+        self.tick()
+        previous = self.finish()
+        self.move_to_y()
+        self.tick()
+        current = self.store.list_sessions('owner')[0]
+        self.presence.meetings = [{'meeting_id': 'vc-1', 'meeting_no': '123456789'}]
+        self.presence.detail.update(meeting_no='123456789', host_user={'id': 'owner'})
+        self.confirm_switch()
+        self.assertEqual(self.store.session(current['session_id'])['phase'], 'paused')
+        self.assertEqual(self.store.session(previous)['phase'], 'ended')
+        self.assertEqual(len(self.store.list_sessions_all()), 2)
 
     def test_unknown_poll_resets_consecutive_switch_evidence(self):
         self.tick()

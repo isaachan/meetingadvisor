@@ -187,6 +187,7 @@ class AutoOnlineWatcher:
             schedule.next_at = self.clock() + min(120, 5 * 2 ** min(schedule.failures - 1, 5))
             reason = (exc.diagnostic['reason'] if isinstance(exc, ObservationUnavailable)
                       else exc.code if isinstance(exc, (ApiError, CalendarError))
+                      else state_error(exc).code if isinstance(exc, StateError)
                       else 'authorization_required' if isinstance(exc, AuthorizationRequired)
                       else 'auth_unavailable')
             self._publish(owner, reason)
@@ -229,19 +230,25 @@ class AutoOnlineWatcher:
             return False
         binding = target.get('binding')
         if binding is None:
-            self.store.apply_observation(source['session_id'], owner_presence='left',
-                                          observed_at=self.clock(), now=self.clock())
-            self.store.auto_online.audit(owner, 'paused', 'other_meeting', now=self.clock(),
-                session_id=source['session_id'], vc_meeting_id=source['vc_meeting_id'])
-            self._publish(owner, 'paused', results)
+            self._pause_for_other_meeting(owner, source, results)
             return True
         # Refresh remote evidence and credentials before any irreversible state change.
         verified = self.resolver.resolve(owner, target, refresh=True)
         if not verified.get('binding'):
-            return False
+            self._pause_for_other_meeting(owner, source, results)
+            return True
         binding = verified['binding']
-        self.creator.check_automatic_credentials(owner, binding)
-        self.store.end_for_auto_switch(source['session_id'], owner, binding, now=self.clock())
+        try:
+            self.creator.check_automatic_credentials(owner, binding)
+            self.store.end_for_auto_switch(source['session_id'], owner, binding, now=self.clock())
+        except ApiError:
+            self._pause_for_other_meeting(owner, source, results)
+            raise
+        except StateError as exc:
+            if state_error(exc).code not in ('auto_already_activated', 'session_claimed'):
+                raise
+            self._pause_for_other_meeting(owner, source, results)
+            return True
         try:
             result = self.creator.create_automatic(owner, binding)
         except (ApiError, StateError):
@@ -259,6 +266,15 @@ class AutoOnlineWatcher:
         schedule.switch_target, schedule.missing_count = None, 0
         self._publish(owner, 'running', results)
         return True
+
+    def _pause_for_other_meeting(self, owner, source, results):
+        if source['phase'] == 'running':
+            applied = self.store.apply_observation(source['session_id'], owner_presence='left',
+                observed_at=self.clock(), now=self.clock())
+            if applied['phase'] == 'paused':
+                self.store.auto_online.audit(owner, 'paused', 'other_meeting', now=self.clock(),
+                    session_id=source['session_id'], vc_meeting_id=source['vc_meeting_id'])
+        self._publish(owner, 'paused', results)
 
     def _notify_authorization(self, owner, exc):
         if isinstance(exc, ApiError) and exc.code == 'authorization_required':
