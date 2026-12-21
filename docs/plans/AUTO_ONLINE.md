@@ -1,6 +1,6 @@
 # 自动上线（手动 / 自动双模式）PRD
 
-> 2026-12-21，T77。状态：实施中（决策见 §3，进度见 §8）；本版 P0 真实 API 采样已完成；正式包与上线验收进行中。
+> 2026-12-21，T77。状态：实施中（决策见 §3，进度见 §8）；本版 P0 真实 API 采样与客户端正式包验证已完成；服务端部署及上线验收待完成。
 > T77.9 已将服务端契约更新为 [STATE_MACHINES v2.5](../STATE_MACHINES.md) 与 [CONTRACT_ADVISOR_API v2.25](../contracts/CONTRACT_ADVISOR_API.md)；运行环境是否已升级以实际部署版本为准。
 
 ## 1. 背景
@@ -249,9 +249,9 @@ CREATE INDEX auto_online_audit_meeting ON auto_online_audit(open_id, vc_meeting_
 | T77.5 | 规则 A（已完成） | 同一目标连续三次缺少 X 才切会；远端预校验与事务内目标冲突检查后强制结束 X；建 Y、持久化通知；Y 不合格时暂停 X；未知观测重置连续证据 |
 | T77.6 | 无会话通知与 `GET /auto/status`（已完成） | 无会话授权链接按 owner/提供方/时间窗去重；状态包含模式、会议、原因、重开目标和可切换标志；Bot 持久化操作接入模式切换与重开 |
 | T77.7 | Bot 与模式权限门禁（已完成） | 模式指令、自动列表/状态/重开、自然语言分流、supervisor 双端门禁、「下线」后果文案与无会话授权卡；切会结束通知送达订阅者 |
-| T77.8 | 客户端（实现及本地检查已完成，发布待定） | 独立仓 `d7a5b8f` 实现；`7e32acb` 准备 0.1.14 候选，`c4e8e0b` 补真实采样与支持范围说明：activation、本机在会门禁、2–60 秒退避重连、首次本地提示、Monterey 独立 helper；三平台正式产物待发布验证 |
+| T77.8 | 客户端（已完成） | 独立仓 `d7a5b8f` 实现；最终提交 `c4e8e0b` 已发布 [gui-v0.1.14](https://github.com/isaachan/meetingadvisor-client/releases/tag/gui-v0.1.14)。activation、本机在会门禁、2–60 秒退避重连、首次本地提示、Monterey 独立 helper；三平台正式包哈希/大小/清单、双 macOS 签名及实际包离线启动检查全部通过 |
 | T77.9 | Admin 与契约文档（已完成） | 手动/自动及会议类型展示、只读近期审计；GUI 来源字段；STATE_MACHINES v2.5、API v2.25、REQUIREMENTS v0.8 |
-| T77.10 | 验收与上线（自动化核心链路已验证，真实验收待完成） | 新增模拟飞书 HTTP → 完整日历分页 → watcher → Bot 持久化操作 → GUI 查询集成测试；真实会议、正式包与一周上线观察待完成；Prod/官网仍只读 |
+| T77.10 | 验收与上线（自动化核心链路已验证，真实验收待完成） | 新增模拟飞书 HTTP → 完整日历分页 → watcher → Bot 持久化操作 → GUI 查询集成测试；本版真实 API 采样、正式包已完成；真实部署后的完整链路与一周上线观察待完成；Prod/官网仍只读 |
 
 ## 9. 验收矩阵
 
@@ -334,5 +334,5 @@ CREATE INDEX auto_online_audit_meeting ON auto_online_audit(open_id, vc_meeting_
 - 服务端代码提交 `d5e5c1a`（含共享调度器用户故障隔离）：advisor 32 个单测文件、Bot 10 个、Admin 5 个全部通过；对应模块 ruff/pyright 与各任务 commit 前 smoke 通过。VC 解析、强制收尾与自动交互已按职责复用，无需另加重复实现。
 - 最终服务端代码树 full integration：20 个文件，61 项 collected/executed/passed，零失败、零跳过；用时 54.41 秒。报告：`test-results/integration/20261221-193931-d5e5c1a-dc6a6a/`（本地生成，不入库）。
 - 新增 HTTP 链路验收：模拟飞书当前会议与跨页日历 → 真实解析组件 → 共享 watcher → Bot 持久化模式操作 → GUI running/activation 查询 → 下线防重 → 幂等重新上线。旧卡片手动上线和自动模式 supervisor 请求被服务端拒绝。
-- 独立客户端：GUI 242、recorder 74、Monterey 41 项单测及三模块 ruff/pyright、原生 helper 编译与样例验证通过；0.1.14 候选已提交（`7e32acb`），最终提交本地检查通过，按用户决定等待真实会议 P0 完成后发布。自动连接仍尊重本地偏好；上线验收需使用支持 API v2.25 的客户端。
-- 本版 §10 真实 API 采样已完成；未完成：三平台正式包构建/签名/清单验证、真实会议端到端验收及一周上线观察。未修改 Prod 或官网环境；未把模拟结果记作真实会议验证。
+- 独立客户端：GUI 242、recorder 74、Monterey 41 项单测及三模块 ruff/pyright、原生 helper 编译与样例验证通过；0.1.14 已按“先实测、再发布”顺序完成。最终提交 `c4e8e0b` 本地检查与 CI 通过，发布 tag 指向该提交；正式三个包的 SHA-256/大小与清单一致，两个 macOS 包的稳定身份签名、包结构及实际包离线启动检查通过，公开 latest.json 指向 0.1.14，版本说明与仓库文件完全一致。自动连接仍尊重本地偏好；上线验收需使用支持 API v2.25 的客户端。
+- 本版 §10 真实 API 采样、三平台正式包构建/签名/清单验证已完成；未完成：服务端部署、真实会议端到端验收及一周上线观察。未修改 Prod 或官网环境；未把模拟结果记作真实会议验证。
