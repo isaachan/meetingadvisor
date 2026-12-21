@@ -71,13 +71,16 @@ class SessionCreator:
     def create_automatic(self, owner, binding, *, operation_id=None, restart=False,
                          expected_instance=None):
         """Create from freshly verified VC/calendar evidence, bypassing manual validation."""
-        if not binding.get('vc_meeting_id') or not binding.get('organizer_ok'):
-            raise ApiError(409, 'not_organizer', 'verified organizer presence is required')
+        self.check_automatic_credentials(owner, binding)
         meeting_no = binding['meeting_no']
-        self._gate_join_credentials(owner, meeting_no)
         body = {'meeting_ref': {'instance_key': expected_instance}, '_bot_operation_id': operation_id}
         return self._create_bound(body, owner, meeting_no, binding,
                                   activation='auto', auto_restart=restart)
+
+    def check_automatic_credentials(self, owner, binding):
+        if not binding.get('vc_meeting_id') or not binding.get('organizer_ok'):
+            raise ApiError(409, 'not_organizer', 'verified organizer presence is required')
+        self._gate_join_credentials(owner, binding['meeting_no'])
 
     def _create_bound(self, body, owner, meeting_no, binding, *, is_supervisor_session=False,
                       replace_waiting=None, activation='manual', auto_restart=False):

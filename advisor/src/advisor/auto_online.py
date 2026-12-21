@@ -100,6 +100,8 @@ class UserSchedule:
     fast_until: float = 0
     failures: int = 0
     active_ids: set = field(default_factory=set)
+    switch_target: tuple | None = None
+    missing_count: int = 0
 
 
 class AutoOnlineWatcher:
@@ -164,7 +166,7 @@ class AutoOnlineWatcher:
                 schedule.active_ids = ids
             results = [self.resolver.resolve(owner, meeting) for meeting in active]
             schedule.failures = 0
-            self._process(owner, results)
+            self._process(owner, results, schedule)
             fast = self.clock() < schedule.fast_until
             # Calendar failures must not disable discovery of instant meetings.
             try:
@@ -175,6 +177,8 @@ class AutoOnlineWatcher:
         except (ObservationUnavailable, AuthorizationRequired, AuthUnavailable,
                 CalendarError, ApiError, StateError) as exc:
             schedule.failures += 1
+            schedule.switch_target = None
+            schedule.missing_count = 0
             schedule.next_at = self.clock() + min(120, 5 * 2 ** min(schedule.failures - 1, 5))
             reason = (exc.diagnostic['reason'] if isinstance(exc, ObservationUnavailable)
                       else exc.code if isinstance(exc, (ApiError, CalendarError))
@@ -183,9 +187,12 @@ class AutoOnlineWatcher:
             self._publish(owner, reason)
             self._notify_authorization(owner, exc)
 
-    def _process(self, owner, results):
+    def _process(self, owner, results, schedule):
         candidates = [r['binding'] for r in results if r.get('binding')]
-        if self.store.list_sessions(owner):
+        sessions = self.store.list_sessions(owner)
+        if sessions:
+            if len(sessions) == 1 and self._switch(owner, sessions[0], results, schedule):
+                return
             self._publish(owner, 'session_active', results)
             return
         if len(candidates) != 1:
@@ -199,6 +206,54 @@ class AutoOnlineWatcher:
             return
         self.creator.create_automatic(owner, binding)
         self._publish(owner, 'running', results)
+
+    def _switch(self, owner, source, results, schedule):
+        if (source['activation'] != 'auto' or source['phase'] not in ('running', 'paused')
+                or any(r['meeting_id'] == source['vc_meeting_id'] for r in results)
+                or len(results) != 1):
+            schedule.switch_target = None
+            schedule.missing_count = 0
+            return False
+        target = results[0]
+        pair = (source['session_id'], target['meeting_id'])
+        if schedule.switch_target != pair:
+            schedule.switch_target, schedule.missing_count = pair, 0
+        schedule.missing_count += 1
+        schedule.fast_until = max(schedule.fast_until, self.clock() + 10)
+        if schedule.missing_count < self.confirmations:
+            return False
+        binding = target.get('binding')
+        if binding is None:
+            self.store.apply_observation(source['session_id'], owner_presence='left',
+                                          observed_at=self.clock(), now=self.clock())
+            self.store.auto_online.audit(owner, 'paused', 'other_meeting', now=self.clock(),
+                session_id=source['session_id'], vc_meeting_id=source['vc_meeting_id'])
+            self._publish(owner, 'paused', results)
+            return True
+        # Refresh remote evidence and credentials before any irreversible state change.
+        verified = self.resolver.resolve(owner, target, refresh=True)
+        if not verified.get('binding'):
+            return False
+        binding = verified['binding']
+        self.creator.check_automatic_credentials(owner, binding)
+        self.store.end_for_auto_switch(source['session_id'], owner, binding, now=self.clock())
+        try:
+            result = self.creator.create_automatic(owner, binding)
+        except (ApiError, StateError):
+            self.store.auto_online.notify(owner, 'auto_online.switch_failed', {
+                'previous_title': source['title'], 'meeting_no': binding['meeting_no'],
+                'title': binding['title']}, now=self.clock())
+            raise
+        self.store.auto_online.audit(owner, 'switched', 'meeting_switch', now=self.clock(),
+            meeting_no=binding['meeting_no'], vc_meeting_id=binding['vc_meeting_id'],
+            session_id=result['session_id'])
+        self.store.auto_online.notify(owner, 'auto_online.switched', {
+            'session_id': result['session_id'], 'title': binding['title'],
+            'meeting_no': binding['meeting_no'], 'previous_title': source['title']},
+            now=self.clock(), session_id=result['session_id'])
+        schedule.switch_target, schedule.missing_count = None, 0
+        self._publish(owner, 'running', results)
+        return True
 
     def _notify_authorization(self, owner, exc):
         # The durable no-session notice is wired in T77.6.

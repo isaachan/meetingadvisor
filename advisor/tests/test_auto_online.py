@@ -2,9 +2,10 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from advisor.auto_online import AutoOnlineWatcher, UserSchedule
-from advisor.errors import CalendarError
+from advisor.errors import ApiError, CalendarError
 from advisor.session_creation import SessionCreator
 from advisor.store import SessionStore
 from advisor.vc_presence import ObservationUnavailable
@@ -166,3 +167,72 @@ class AutoOnlineTests(unittest.TestCase):
             expected_instance=old['meeting_instance_key'], operation_id=None)
         self.assertEqual((result['phase'], result['activation']), ('running', 'auto'))
         self.assertEqual(self.store.session(result['session_id'])['event_calendar_id'], 'cal')
+
+    def move_to_y(self, *, eligible=True, vc_id='vc-y'):
+        self.presence.meetings = [{'meeting_id': vc_id, 'meeting_no': '987654321'}]
+        self.presence.detail.update(meeting_no='987654321',
+                                    host_user={'id': 'owner' if eligible else 'other'})
+
+    def confirm_switch(self):
+        for _ in range(3):
+            self.now += 5
+            self.tick()
+
+    def test_rule_a_ends_x_only_after_three_confirmations_and_starts_y(self):
+        self.tick()
+        source = self.store.list_sessions('owner')[0]
+        self.move_to_y()
+        for _ in range(2):
+            self.now += 5
+            self.tick()
+            self.assertEqual(self.store.session(source['session_id'])['phase'], 'running')
+        self.now += 5
+        self.tick()
+        self.assertEqual(self.store.session(source['session_id'])['phase'], 'ended')
+        active = self.store.list_sessions('owner')
+        self.assertEqual(len(active), 1)
+        self.assertEqual((active[0]['vc_meeting_id'], active[0]['phase']), ('vc-y', 'running'))
+
+    def test_ineligible_y_pauses_x_and_return_preserves_same_session(self):
+        self.tick()
+        source = self.store.list_sessions('owner')[0]
+        self.move_to_y(eligible=False)
+        self.confirm_switch()
+        self.assertEqual(self.store.session(source['session_id'])['phase'], 'paused')
+        self.now += 5
+        self.store.apply_observation(source['session_id'], owner_presence='present', now=self.now)
+        self.assertEqual(self.store.list_sessions('owner')[0]['session_id'], source['session_id'])
+        self.assertEqual(self.store.session(source['session_id'])['phase'], 'running')
+
+    def test_target_credential_failure_preserves_x(self):
+        self.tick()
+        source = self.store.list_sessions('owner')[0]
+        self.move_to_y()
+        with patch.object(self.creator, 'check_automatic_credentials',
+                          side_effect=ApiError(409, 'authorization_required', 'missing')):
+            self.confirm_switch()
+        self.assertEqual(self.store.session(source['session_id'])['phase'], 'running')
+
+    def test_unknown_poll_resets_consecutive_switch_evidence(self):
+        self.tick()
+        source = self.store.list_sessions('owner')[0]
+        self.move_to_y()
+        self.now += 5
+        self.tick()
+        self.presence.failure = ObservationUnavailable(http_status=500)
+        self.now += 5
+        self.tick()
+        self.presence.failure = None
+        for _ in range(2):
+            self.now += 5
+            self.tick()
+        self.assertEqual(self.store.session(source['session_id'])['phase'], 'running')
+
+    def test_draining_source_never_switches(self):
+        self.tick()
+        source = self.store.list_sessions('owner')[0]
+        self.store.set_phase(source['session_id'], 'draining', now=self.now)
+        self.move_to_y()
+        self.confirm_switch()
+        self.assertEqual(self.store.session(source['session_id'])['phase'], 'draining')
+        self.assertEqual(len(self.store.list_sessions('owner')), 1)

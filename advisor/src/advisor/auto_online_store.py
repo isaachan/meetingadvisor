@@ -1,5 +1,5 @@
 """Persistent user mode, automatic activation history and decision audit."""
-from .control import record_effect
+from .control import emit, record_effect
 from .errors import StateError
 
 
@@ -58,6 +58,10 @@ class AutoOnlineStore:
     def audit(self, owner, action, reason, *, now, **target):
         with self.unit_of_work() as tx:
             self.audit_in(tx, owner, action, reason, now=now, **target)
+
+    def notify(self, owner, kind, payload, *, now, session_id=None):
+        with self.unit_of_work() as tx:
+            emit(tx, kind, [owner], payload, session_id=session_id, now=now)
 
     def history(self, owner, instance_key, vc_meeting_id):
         """Call inside the creation transaction when used as an admission gate."""

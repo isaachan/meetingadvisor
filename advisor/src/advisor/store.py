@@ -785,31 +785,59 @@ class SessionStore:
     def force_end(self, session_id, *, now, reason='drain_deadline'):
         """S6: bounded, atomic terminalization with explicit diagnostic counts."""
         with self.unit_of_work() as tx:
-            session = tx.sessions.require(session_id)
-            if session['phase'] == 'ended':
-                return decode_mapping(session['drain_diagnostics']) if session['drain_diagnostics'] else {}
-            if session['phase'] != 'draining':
-                raise StateError('invalid_state')
-            diagnostic = {
-                'reason': reason, 'forced_at': now,
-                'lost_sources': len(tx.ingest.live_sources(session_id)),
-                'abandoned_jobs': tx.jobs.count_inflight(session_id),
-                'cancelled_im': tx.outbox.count(session_id, state='pending', channel='im'),
-                'uncertain_im': tx.outbox.count(session_id, state='sending', channel='im')}
-            tx.ingest.mark_all_lost(session_id)
-            tx.jobs.abandon_pending(session_id)
-            tx.outbox.cancel_pending_replies(session_id, error='drain_deadline')
-            tx.outbox.mark_sending_uncertain(session_id,
-                                             error='drain_deadline_inflight')
-            meeting = tx.sessions.require(session_id)
-            for request in tx.subscriptions.pending(session_id):
-                self._subscription_notice(tx, request, meeting, 'expired', now)
-            ns = int(now * 1_000_000_000)
-            tx.subscriptions.expire_pending(session_id, now_ns=ns)
-            tx.claims.release_session(session_id, now_ns=ns)
-            tx.sessions.end(session_id, ended_ns=ns, diagnostics=encode(diagnostic))
-            session_event(tx, session_id, 'ended', reason=reason, now=now)
+            return self._force_end_in(tx, session_id, now=now, reason=reason)
+
+    def _force_end_in(self, tx, session_id, *, now, reason):
+        session = tx.sessions.require(session_id)
+        if session['phase'] == 'ended':
+            return decode_mapping(session['drain_diagnostics']) if session['drain_diagnostics'] else {}
+        if session['phase'] != 'draining':
+            raise StateError('invalid_state')
+        diagnostic = {
+            'reason': reason, 'forced_at': now,
+            'lost_sources': len(tx.ingest.live_sources(session_id)),
+            'abandoned_jobs': tx.jobs.count_inflight(session_id),
+            'cancelled_im': tx.outbox.count(session_id, state='pending', channel='im'),
+            'uncertain_im': tx.outbox.count(session_id, state='sending', channel='im')}
+        tx.ingest.mark_all_lost(session_id)
+        tx.jobs.abandon_pending(session_id)
+        tx.outbox.cancel_pending_replies(session_id, error='drain_deadline')
+        tx.outbox.mark_sending_uncertain(session_id,
+                                         error='drain_deadline_inflight')
+        meeting = tx.sessions.require(session_id)
+        for request in tx.subscriptions.pending(session_id):
+            self._subscription_notice(tx, request, meeting, 'expired', now)
+        ns = int(now * 1_000_000_000)
+        tx.subscriptions.expire_pending(session_id, now_ns=ns)
+        tx.claims.release_session(session_id, now_ns=ns)
+        tx.sessions.end(session_id, ended_ns=ns, diagnostics=encode(diagnostic))
+        session_event(tx, session_id, 'ended', reason=reason, now=now)
         return diagnostic
+
+    def end_for_auto_switch(self, session_id, owner, target, *, now):
+        """Recheck source and local target gates before irreversible S6 terminalization."""
+        with self.unit_of_work() as tx:
+            self.auto_online.require_mode(owner, automatic=True)
+            source = tx.sessions.require(session_id)
+            if (source['owner_open_id'] != owner or source['activation'] != 'auto'
+                    or source['phase'] not in ('running', 'paused')
+                    or len(tx.sessions.list_active(owner)) != 1):
+                raise StateError('invalid_state')
+            key = meeting_instance_key(target['meeting_no'], target['event_calendar_id'],
+                                       target['event_id'], target.get('start') or 0)
+            if self.auto_online.history(owner, key, target['vc_meeting_id']):
+                raise StateError('auto_already_activated')
+            if (tx.sessions.find_instance(key, is_supervisor_session=False, owner=owner)
+                    or tx.sessions.find_vc(target['vc_meeting_id'],
+                                           is_supervisor_session=False, owner=owner)):
+                raise StateError('session_claimed')
+            tx.sessions.transition(session_id, 'draining', ended_ns=None,
+                                   deadline=now + DEFAULT_DRAIN_DEADLINE_S)
+            session_event(tx, session_id, 'draining', reason='meeting_switch', now=now)
+            self._force_end_in(tx, session_id, now=now, reason='meeting_switch')
+            self.auto_online.audit_in(tx, owner, 'ended', 'meeting_switch', now=now,
+                session_id=session_id, vc_meeting_id=source['vc_meeting_id'],
+                meeting_no=source['meeting_no'])
 
     # -- session observation input (STATE_MACHINES v2 §4; stub until SM-08) --
 
