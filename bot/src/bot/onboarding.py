@@ -14,6 +14,8 @@ USAGE_STEPS = (
     "1. 打开 MeetingAdvisor 客户端；\n"
     "2. 在会议列表中选择“上线”。\n"
     "请在会议【开始时间前30分钟】内开启会参谋；即时会议请先进入飞书会议。"
+    "\n也可发送「开启自动模式」，进入自己组织或主持的会议后自动上线。"
+    "有未结束会话时不能切换模式；自动模式不支持 Supervisor。"
 )
 INTRO_TEXT = "\n\n".join([
     INTRO_VALUE, DOWNLOAD_LINK, CLIENT_REQUIREMENTS,

@@ -247,7 +247,7 @@ CREATE INDEX auto_online_audit_meeting ON auto_online_audit(open_id, vc_meeting_
 | T77.4 | `AutoOnlineWatcher`（已完成） | 每个 advisor 进程一个共享后台线程，按用户调度三层节奏；完整日历分页、缓存 + 实时分类、门禁、退避、重启恢复；假 VC/假日历下验证 |
 | T77.5 | 规则 A（已完成） | 同一目标连续三次缺少 X 才切会；远端预校验与事务内目标冲突检查后强制结束 X；建 Y、持久化通知；Y 不合格时暂停 X；未知观测重置连续证据 |
 | T77.6 | 无会话通知与 `GET /auto/status`（已完成） | 无会话授权链接按 owner/提供方/时间窗去重；状态包含模式、会议、原因、重开目标和可切换标志；Bot 持久化操作接入模式切换与重开 |
-| T77.7 | Bot 与模式权限门禁 | 模式切换指令及有未结束会话时拒绝修改；自动模式禁用全部 supervisor 用户能力（Bot 与 advisor 执行时均检查）；列表动作（D7）、状态卡、自然语言分流（D8）、「下线」文案、新通知卡片 |
+| T77.7 | Bot 与模式权限门禁（已完成） | 模式指令、自动列表/状态/重开、自然语言分流、supervisor 双端门禁、「下线」后果文案与无会话授权卡；切会结束通知送达订阅者 |
 | T77.8 | 客户端 | `activation=auto` 自动重连；本地提示；三平台发版 |
 | T77.9 | Admin 与契约文档 | 角标与只读审计；STATE_MACHINES v2.5；CONTRACT_ADVISOR_API bump；REQUIREMENTS 补自动模式 |
 | T77.10 | 验收与上线 | §9 矩阵全部通过；面向现有用户上线并观察一周 |

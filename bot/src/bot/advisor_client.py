@@ -74,6 +74,14 @@ class AdvisorClient:
     def list_meetings(self, owner_open_id):
         return self._call("GET", f"/meetings?owner_open_id={owner_open_id}")
 
+    def auto_status(self, owner_open_id):
+        from urllib.parse import quote
+        return self._call("GET", '/auto/status?owner_open_id=' + quote(owner_open_id, safe=''))
+
+    def list_supervisor_meetings(self, owner_open_id):
+        from urllib.parse import quote
+        return self._call("GET", '/supervisor/meetings?owner_open_id=' + quote(owner_open_id, safe=''))
+
     def credentials_manage_url(self, owner_open_id, provider):
         return self._call(
             "POST", "/credentials/manage-url", {"open_id": owner_open_id, "provider": provider}

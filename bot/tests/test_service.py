@@ -56,6 +56,7 @@ class FakeAdvisor:
         self.error = None
         self.configured = {"feishu": True, "jira": True, "nsdp": False}
         self.center_number = 0
+        self.auto = None
         self.sessions = [
             {
                 "session_id": "s-one",
@@ -80,7 +81,14 @@ class FakeAdvisor:
     def list_meetings(self, actor):
         if self.error:
             raise self.error
-        return {"meetings": self.meetings}
+        return {"meetings": self.meetings, 'auto_online': bool(self.auto and self.auto['auto_online'])}
+
+    def list_supervisor_meetings(self, actor):
+        return self.list_meetings(actor)
+
+    def auto_status(self, actor):
+        return self.auto or {'auto_online': False, 'can_change_mode': not self.sessions,
+                             'reason': 'manual_mode', 'sessions': [], 'meetings': []}
 
     def credential_status(self, actor):
         if self.error and self.error.code == "auth_unavailable":

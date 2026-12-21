@@ -19,6 +19,7 @@ from .render import (DeliveryRejected, OutboundMessage, escape_md, meeting_heade
                      normalize_meeting_title)
 from .runtime import DialogueStore, ExpiredAction
 from . import supervisor_mode
+from . import auto_online
 
 LOG = logging.getLogger(__name__)
 _URL_PASSWORD = re.compile(r"(?i)([?&]pwd=)[^&\s]+")
@@ -55,7 +56,7 @@ STATES = {
     "revoked": "已撤销",
 }
 WAITING_ACTIONS = {"switch_waiting", "keep_waiting", "cancel_waiting"}
-WRITES = WAITING_ACTIONS | {"join", "end", "subscribe", "approve", "deny", "revoke", "unsubscribe"} | supervisor_mode.WRITES
+WRITES = WAITING_ACTIONS | {"join", "end", "subscribe", "approve", "deny", "revoke", "unsubscribe"} | supervisor_mode.WRITES | auto_online.WRITES
 REFERENCE_ACTIONS = ("join", "subscribe", "end", supervisor_mode.JOIN, supervisor_mode.END)
 SILENT_NOTIFICATIONS = {"session.draining"}
 STOP_CONFIRM_TITLE = "确认停止会参谋"
@@ -86,6 +87,11 @@ ERRORS = {
     "vc_scope_required": "缺少会议查询授权，请打开授权中心重新授权飞书。",
     "meeting_not_live": "目标会议已经结束或尚未开始，未执行切换。",
     "advisor_unreachable": "暂时没有收到结果，请查看当前状态确认，先不要重复操作。",
+    "manual_mode_required": "此功能仅支持手动模式。请先结束当前会话，再切换到手动模式。",
+    "auto_mode_required": "重新上线仅支持自动模式，请刷新状态。",
+    "mode_change_blocked": "请先结束当前会参谋会话，等待结束完成后再切换模式。",
+    "auto_already_activated": "本场不会再自动上线，请在状态卡选择「重新上线」。",
+    "auto_unavailable": "暂时无法核实目标会议，请稍后刷新状态。",
 }
 
 
@@ -342,6 +348,10 @@ class BotService:
         return True
 
     def _text(self, task, text, history, snapshot, revision, configured):
+        modes = {'开启自动模式': True, '切换到自动模式': True, '自动模式': True,
+                 '关闭自动模式': False, '切换到手动模式': False, '手动模式': False}
+        if text.strip() in modes:
+            return self._dispatch(task, 'set_auto_mode', {'enabled': modes[text.strip()]}, snapshot)
         direct = {"状态": "status", "当前状态": "status", "会议列表": "meetings",
                   "授权中心": "credentials", "开通会参谋": "credentials",
                   "开始": "home", "帮助": "home", "你好": "home"}.get(text.strip())
@@ -375,6 +385,11 @@ class BotService:
 
     def _intent(self, task, intent, snapshot):
         name = intent.action
+        if name in ('auto_on', 'auto_off'):
+            return self._dispatch(task, 'set_auto_mode', {'enabled': name == 'auto_on'}, snapshot)
+        if name in (supervisor_mode.JOIN, supervisor_mode.END, supervisor_mode.STATUS,
+                    supervisor_mode.MEETINGS) and self.advisor.auto_status(task['actor'])['auto_online']:
+            return plain('Supervisor 仅支持手动模式', '请先结束当前会话，再切换到手动模式。'), None
         if name in ("out_of_scope", "help", "explain"):
             return self._home(task)
         if name == "credentials":
@@ -475,6 +490,14 @@ class BotService:
         return None
 
     def _dispatch(self, task, name, args, snapshot=None):
+        if name in (supervisor_mode.JOIN, supervisor_mode.END, supervisor_mode.STATUS,
+                    supervisor_mode.MEETINGS):
+            if self.advisor.auto_status(task['actor'])['auto_online']:
+                return plain('Supervisor 仅支持手动模式', '请先结束当前会话，再切换到手动模式。'), None
+        if name == 'join':
+            mode = self.advisor.auto_status(task['actor'])
+            if mode['auto_online']:
+                return auto_online.manual_join_card(mode, args)
         if name in {"join", "subscribe", supervisor_mode.JOIN, "meetings", supervisor_mode.MEETINGS}:
             configured = self.advisor.credential_status(task["actor"])
             if not onboarding.ready(configured):
@@ -506,7 +529,7 @@ class BotService:
                 ), None
             # Joining completes almost immediately, so the transient ack would be
             # immediately followed by the result and only add confusion.
-            if name in ("join", supervisor_mode.JOIN):
+            if name in ("join", supervisor_mode.JOIN, 'restart_auto', 'switch_manual_join'):
                 return None, None
             return plain(
                 "正在处理",
@@ -622,7 +645,12 @@ class BotService:
                 allowed = ["unsubscribe"]
                 phase_note = "\n订阅：" + STATES[sub["state"]]
             elif row.get("is_organizer"):
-                allowed = ["join"]
+                if result.get('auto_online'):
+                    allowed = ['restart_auto'] if row.get('can_restart') else []
+                    item_arguments['restart_auto'] = {**arguments, 'vc_meeting_id': row.get('vc_meeting_id')}
+                    phase_note = '\n自动模式：' + auto_online.reason_text(row.get('auto_reason'))
+                else:
+                    allowed = ["join"]
             elif "advisor_phase" not in row:
                 # Older advisor: keep the previous list behavior during rollout.
                 allowed = ["subscribe"]
@@ -654,11 +682,13 @@ class BotService:
                         item_arguments["end"],
                         danger=True,
                         confirm_title="确认停止会参谋",
-                        confirm_text=STOP_CONFIRM_TEXT,
+                        confirm_text=auto_online.STOP_CONFIRM_TEXT if result.get('auto_online') else STOP_CONFIRM_TEXT,
                     )
                 )
             if "join" in allowed:
                 buttons.append(action("上线", "join", arguments))
+            if 'restart_auto' in allowed:
+                buttons.append(action('重新上线', 'restart_auto', item_arguments['restart_auto']))
             if "subscribe" in allowed:
                 buttons.append(action("订阅", "subscribe", arguments))
             if "unsubscribe" in allowed:
@@ -703,6 +733,14 @@ class BotService:
 
     def _status(self, task):
         actor = task["actor"]
+        mode = self.advisor.auto_status(actor)
+        if mode['auto_online']:
+            card, snapshot = auto_online.status(mode)
+            sub_card, sub_snapshot = self._subscriptions(task)
+            card['items'].extend(sub_card['items'])
+            snapshot['items'].extend(sub_snapshot['items'])
+            card['interaction_snapshot'] = snapshot
+            return card, snapshot
         sessions = self.advisor.list_sessions(actor).get("sessions", [])
         card, snapshot = self._session_status(task, sessions)
         sub_card, sub_snapshot = self._subscriptions(task)
@@ -902,6 +940,11 @@ class BotService:
         return plain("会议切换结果", text)
 
     def _notification_view(self, kind, payload, actor):
+        if kind.startswith('auto_online.'):
+            return auto_online.activation_notice(kind, payload)
+        if kind == 'authorization.notice' and not payload.get('meeting_no'):
+            return view('自动上线需要授权', payload.get('text', ''),
+                        actions=[action('授权中心', 'credentials'), action('当前状态', 'status')])
         if kind == "session.binding_mismatch":
             return self._binding_mismatch_view(payload)
         if kind.startswith("operation."):
@@ -926,6 +969,12 @@ class BotService:
                         card["text"] += "\n本次操作未执行，请查看当前状态。"
                 return card
             result = payload.get("result", {})
+            if name == 'set_auto_mode':
+                return plain('模式已切换', '当前模式：' + ('自动' if result.get('auto_online') else '手动'))
+            if name == 'restart_auto':
+                return plain('重新上线成功', '已建立自动会话，请查看客户端连接状态。')
+            if name == 'switch_manual_join':
+                name = 'join'
             if name in WAITING_ACTIONS:
                 return self._waiting_result_view(name, result)
             name = {supervisor_mode.JOIN: "join", supervisor_mode.END: "end"}.get(str(name), str(name))
@@ -1090,7 +1139,8 @@ class BotService:
         # the transient "stopping" message only confuses users.
         if (row["kind"] in SILENT_NOTIFICATIONS or
                 row["kind"] == "session.ended" and payload.get("reason") in
-                ("meeting_switch", "waiting_cancelled")):
+                ("meeting_switch", "waiting_cancelled")
+                and actor == payload.get('owner_open_id')):
             self.advisor.notification_result(row["uuid"], "sent")
             return
         if row["kind"] == "session.binding_mismatch":

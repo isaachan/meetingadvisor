@@ -27,7 +27,7 @@ def sessions(service, task):
 
 
 def meetings(service, task, args):
-    rows = service.advisor.list_meetings(task["actor"]).get("meetings", [])
+    rows = service.advisor.list_supervisor_meetings(task["actor"]).get("meetings", [])
     filters = args.get("filters", {})
     rows = [r for r in rows if r.get("meeting_no")
             and (not filters.get("title") or filters["title"] in r["title"])

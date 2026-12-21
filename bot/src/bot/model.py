@@ -9,6 +9,9 @@ from urllib import error, request
 
 PROMPT_VERSION = "bot-dialogue-v2"
 ACTIONS = (
+    "auto_on",
+    "auto_off",
+    "restart_auto",
     "switch_waiting",
     "keep_waiting",
     "cancel_waiting",
