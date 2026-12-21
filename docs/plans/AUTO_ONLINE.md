@@ -286,7 +286,7 @@ CREATE INDEX auto_online_audit_meeting ON auto_online_audit(open_id, vc_meeting_
 
 ## 10. P0 取证清单
 
-实施记录（2026-12-21）：下列三项真实会议实测尚未完成。自动化验证采用模拟飞书 HTTP 响应；已验证分类、完整分页、直接 running、模式互斥、历史防重与显式重开，但不能证明真实会议 API 的形态、延迟与字段稳定性。上线前须补取证，或由用户明确调整本节前置要求；不得将本地通过标记为已完成真实验收。
+实施记录（2026-12-21）：下列三项真实会议实测尚未完成。自动化验证采用模拟飞书 HTTP 响应；已验证分类、完整分页、直接 running、模式互斥、历史防重与显式重开，但不能证明真实会议 API 的形态、延迟与字段稳定性。用户已确认发布顺序：先完成本节真实会议实测，再发布客户端 0.1.14。不得将本地通过标记为已完成真实验收。
 
 已核实（2026-12-21，按客户端代码）：采集范围（macOS ScreenCaptureKit 按飞书应用过滤；Windows 飞书进程 loopback）；本机麦克风固定启用、仅飞书确认未静音时打开；客户端无"开始采集"步骤，10 秒轮询自动连接；静音帧持续上行。
 
@@ -309,8 +309,8 @@ CREATE INDEX auto_online_audit_meeting ON auto_online_audit(open_id, vc_meeting_
 
 ## 12. 本地验收记录（2026-12-21）
 
-- 服务端代码提交 `f763886`：advisor 32 个单测文件、Bot 10 个、Admin 5 个全部通过；对应模块 ruff/pyright 与各任务 commit 前 smoke 通过。VC 解析、强制收尾与自动交互已按职责复用，无需另加重复实现。
-- 最终服务端代码树 full integration：20 个文件，61 项 collected/executed/passed，零失败、零跳过；用时 53.75 秒。报告：`test-results/integration/20261221-193518-f763886-e50234/`（本地生成，不入库）。
+- 服务端代码提交 `d5e5c1a`（含共享调度器用户故障隔离）：advisor 32 个单测文件、Bot 10 个、Admin 5 个全部通过；对应模块 ruff/pyright 与各任务 commit 前 smoke 通过。VC 解析、强制收尾与自动交互已按职责复用，无需另加重复实现。
+- 最终服务端代码树 full integration：20 个文件，61 项 collected/executed/passed，零失败、零跳过；用时 54.41 秒。报告：`test-results/integration/20261221-193931-d5e5c1a-dc6a6a/`（本地生成，不入库）。
 - 新增 HTTP 链路验收：模拟飞书当前会议与跨页日历 → 真实解析组件 → 共享 watcher → Bot 持久化模式操作 → GUI running/activation 查询 → 下线防重 → 幂等重新上线。旧卡片手动上线和自动模式 supervisor 请求被服务端拒绝。
-- 独立客户端：GUI 242、recorder 74、Monterey 41 项单测及三模块 ruff/pyright、原生 helper 编译与样例验证通过；0.1.14 候选已准备。自动连接仍尊重本地偏好；上线验收需使用支持 API v2.25 的客户端。
+- 独立客户端：GUI 242、recorder 74、Monterey 41 项单测及三模块 ruff/pyright、原生 helper 编译与样例验证通过；0.1.14 候选已提交（`7e32acb`），最终提交本地检查通过，按用户决定等待真实会议 P0 完成后发布。自动连接仍尊重本地偏好；上线验收需使用支持 API v2.25 的客户端。
 - 未完成：§10 真实会议 P0 取证、三平台正式包构建/签名/清单验证、真实会议端到端验收及一周上线观察。未修改 Prod 或官网环境；未把模拟结果记作真实会议验证。
