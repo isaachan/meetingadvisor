@@ -127,6 +127,7 @@ class AutoOnlineWatcher:
     def start(self):
         if self._thread is not None:
             return
+        self._stop.clear()
         self._thread = threading.Thread(target=self._run, name='auto-online', daemon=True)
         self._thread.start()
 
@@ -152,7 +153,14 @@ class AutoOnlineWatcher:
             if self.clock() < schedule.next_at:
                 continue
             with self._work_lock:
-                self._poll(owner, schedule)
+                try:
+                    self._poll(owner, schedule)
+                except Exception:
+                    # A malformed provider response for one user must not starve everyone else.
+                    LOG.exception('automatic meeting poll failed: owner=%s', owner)
+                    schedule.missing_count, schedule.switch_target = 0, None
+                    schedule.next_at = self.clock() + 60
+                    self._publish(owner, 'internal_error')
 
     def _publish(self, owner, reason, meetings=None):
         with self._state_lock:

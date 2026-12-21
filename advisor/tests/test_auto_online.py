@@ -165,6 +165,24 @@ class AutoOnlineTests(unittest.TestCase):
         self.watcher.run_due()
         self.assertEqual(self.presence.calls, [])
 
+    def test_unexpected_failure_for_one_user_does_not_starve_other_users(self):
+        self.store.register_device('one', 'owner', now=self.now)
+        self.store.auto_online.set_mode('healthy', True, now=self.now)
+        self.store.register_device('two', 'healthy', now=self.now)
+        seen = []
+        def active(owner):
+            seen.append(owner)
+            if owner == 'owner':
+                raise TypeError('malformed provider data')
+            return []
+        self.presence.active = active
+        with self.assertLogs('advisor.auto_online', level='ERROR'):
+            self.watcher.run_due()
+        self.assertCountEqual(seen, ['owner', 'healthy'])
+        self.assertEqual(self.watcher._states['owner']['reason'], 'internal_error')
+        self.assertEqual(self.watcher._states['healthy']['reason'], 'not_in_meeting')
+        self.assertEqual(self.watcher._schedules['owner'].next_at, self.now + 60)
+
     def test_explicit_restart_revalidates_and_preserves_calendar_binding(self):
         self.calendar.bindings = [self.calendar_meeting()]
         self.tick()
