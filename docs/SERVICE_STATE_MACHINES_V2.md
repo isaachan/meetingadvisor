@@ -82,7 +82,7 @@ stateDiagram-v2
     not_recording --> [*]: 客户端退出
 ```
 
-`not_recording` 对应用户所说的 `not record`；停止中、重连中、STT 不可用属于 UI 细节/故障诊断子态。GUI 本地 `recording` 不意味着飞书会议已开始，需持续校验 advisor phase。用户点「暂停采集」只让 GUI/recorder 从 `recording → not_recording`，并**不**令 advisor session 变 `paused`；再点「开始采集」仍选择同一 session，只要它还在 `running` 且距上次音频未满 900 秒。首次开录前则从建会计时。停录超过 900 秒后 session 进入 `draining`，GUI 应禁用再开；owner 离会导致 session `paused` 时暂定 GUI 停传或 advisor 拒收，owner 回会后是否自动开录未定，初稿倾向用户再次确认。CLI recorder 也需要明确暂停错误码和重试规则。
+`not_recording` 对应用户所说的 `not record`；停止中、重连中、STT 不可用属于 UI 细节/故障诊断子态。GUI 本地 `recording` 不意味着飞书会议已开始，需持续校验 advisor phase。用户点「断开」只让 GUI/recorder 从 `recording → not_recording`，并**不**令 advisor session 变 `paused`；再点「连接」仍使用同一 session，只要它还在 `running` 且距上次音频未满 900 秒。首次开录前则从建会计时。停录超过 900 秒后 session 进入 `draining`，GUI 应禁用再开；owner 离会导致 session `paused` 时暂定 GUI 停传或 advisor 拒收，owner 回会后是否自动开录未定，初稿倾向用户再次确认。CLI recorder 也需要明确暂停错误码和重试规则。
 
 源状态仍按旧契约区分 `live/drained/lost`；**源 drained ≠ session draining**。这不是业务状态机缺项，而是音频接入契约的实现细节：GUI 手工停录用现有 `stream_end` 时会将本源标为 `drained`，但 900 秒窗内还允许对同一 session 再次采集；现有 ingest 部分新纪元路径能重置源行。实施时要检验连续多次停录/重开是否正确维护新纪元、序列号、字幕去重及最终排空，不能把单次片段结束误当成 session 永久结束。owner 离会导致 `paused` 时 STT 仅释放本 session 的连接，其他会议继续工作。`ack` 只表明输入已接收/持久化，不承诺有字幕；原始 STT 进程崩溃现象需独立复现与修复。
 
