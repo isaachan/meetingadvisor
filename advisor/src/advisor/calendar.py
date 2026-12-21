@@ -31,6 +31,7 @@ from .persistence import meeting_instance_key
 from .auth_client import AuthUnavailable, AuthorizationRequired, HttpAuthClient
 from .persistence import ADHOC_CALENDAR_ID
 from .recurrence import occurrence_starts, parse_rrule
+from .vc_presence import VcPresence
 
 LOG = logging.getLogger(__name__)
 
@@ -83,18 +84,6 @@ def _timestamp(event: dict, key: str) -> int | None:
         return timestamp
     if isinstance(timestamp, str) and timestamp.isdigit() and len(timestamp) <= 12:
         return int(timestamp)
-    return None
-
-
-def _vc_timestamp(value) -> int | None:
-    """Unix seconds from a VC API string/number field (0/absent -> None)."""
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int) and 0 < value < 10**11:
-        return value
-    if isinstance(value, str) and value.isdigit() and len(value) <= 12:
-        number = int(value)
-        return number if 0 < number < 10**11 else None
     return None
 
 
@@ -325,39 +314,8 @@ class FeishuCalendarValidator:
             {'with_participants': 'true', 'user_id_type': 'open_id'},
             owner_open_id)
         meeting = data.get('meeting') if isinstance(data, dict) else None
-        if not isinstance(meeting, dict) \
-                or str(meeting.get('meeting_no')) != str(meeting_no):
-            raise CalendarError('meeting_not_found')
-        if meeting.get('status') != VC_IN_PROGRESS:
-            raise CalendarError('meeting_not_live')
-        identities = self._identities(owner_open_id)
-        host = meeting.get('host_user')
-        host_id = host.get('id') if isinstance(host, dict) else None
-        if not isinstance(host_id, str) or not ID_TEXT.fullmatch(host_id):
-            host_id = None
-        active = []
-        for item in meeting.get('participants') or []:
-            if not isinstance(item, dict) or item.get('status') != VC_IN_PROGRESS:
-                continue
-            participant_id = item.get('id')
-            if not isinstance(participant_id, str) or not ID_TEXT.fullmatch(participant_id):
-                continue
-            active.append(participant_id)
-            if host_id is None and item.get('is_host') is True:
-                host_id = participant_id
-        return {'kind': 'instant',
-                'event_calendar_id': ADHOC_CALENDAR_ID,
-                'event_id': meeting_id,
-                'title': (meeting.get('topic') or '即时会议')[:120],
-                'description': '',
-                'organizer': host_id or '',
-                'organizer_ok': host_id is not None and host_id in identities,
-                'attendees': set(active),
-                'chat_attendee_ids': [],
-                'caller_ids': set(identities),
-                'start': _vc_timestamp(meeting.get('start_time')) or 0,
-                'end': _vc_timestamp(meeting.get('end_time')) or 0,
-                'vc_meeting_id': meeting_id}
+        return VcPresence.instant_binding(meeting, self._identities(owner_open_id),
+                                          meeting_id, meeting_no)
 
     def _identities(self, owner_open_id):
         data = self._data(USER_INFO_PATH, None, owner_open_id)

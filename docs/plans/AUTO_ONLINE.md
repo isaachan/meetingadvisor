@@ -242,7 +242,7 @@ CREATE INDEX auto_online_audit_meeting ON auto_online_audit(open_id, vc_meeting_
 |---|---|---|
 | T77.0 | P0 取证（§10） | 结论回写本文 §10 |
 | T77.1 | 数据模型（已完成） | schema v18 增量迁移、默认手动、偏好与审计持久化、判定记录重建、历史门禁查询；模式切换在事务内检查所有未结束会话。建会事务接入见 T77.3 |
-| T77.2 | `VcPresence` 抽取 | observer 与 watcher 共用；收编 `calendar.py` 的 VC 解析；发现准入按 D6；多设备生命周期保留 §7.1 known issue |
+| T77.2 | `VcPresence` 抽取（已完成） | 共享 VC 传输、身份与即时会议解析；observer 复用共享组件；发现准入按 D6；多设备生命周期保留 §7.1 known issue |
 | T77.3 | 内部自动建会与重新上线入口 | watcher 与 `restart_auto` 共用分类、在会证明、准入、绑定和直接 `running` 的建会流程；重开仅豁免历史门禁，保留操作幂等；所有建会入口与模式切换执行原子门禁 |
 | T77.4 | `AutoOnlineWatcher` | 调度三层节奏、分类（缓存 + 实时）、门禁、退避、重启恢复；假 VC/假日历下的单测 |
 | T77.5 | 规则 A | 证据、Y 预校验、`force_end` X、建 Y、通知；Y 不合格时作为 S2 输入 |

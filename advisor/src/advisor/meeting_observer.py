@@ -10,120 +10,34 @@ import logging
 import threading
 import time
 from collections import OrderedDict
-from urllib import error, parse, request
+from urllib import error
 
 from .auth_client import AuthUnavailable, AuthorizationRequired
 from .meeting_identity import occurrence_anchor
+from .vc_presence import (BASE_URL, VC_SCOPE, MAX_BODY, TOKEN_INVALID,
+                          ObservationUnavailable, VcPresence, timestamp as _timestamp)
 
 LOG = logging.getLogger(__name__)
-BASE_URL = 'https://open.feishu.cn/open-apis'
-VC_SCOPE = 'vc:meeting.meetingevent:read'
-MAX_BODY = 262_144
-TOKEN_INVALID = {20005, 99991661, 99991663, 99991668, 99991677}
 LIST_BY_NO_DENIED = {99991672, 99991679}
 DIAGNOSTIC_INTERVAL_S = 300
 MAX_DIAGNOSTIC_SESSIONS = 1024
 MAX_DIAGNOSTIC_CANDIDATES = 10
 
 
-class ObservationUnavailable(Exception):
-    def __init__(self, code=None, *, reason='api_error', endpoint=None,
-                 http_status=None, error_type=None):
-        self.code = code
-        self.diagnostic = {'reason': reason, 'endpoint': endpoint,
-                           'api_code': code if type(code) is int else None,
-                           'http_status': http_status, 'error_type': error_type}
-        super().__init__('meeting observation unavailable')
-
-
-def _timestamp(value):
-    if isinstance(value, dict):
-        value = value.get('timestamp')
-    if isinstance(value, str) and value.isdecimal():
-        value = int(value)
-    return value if type(value) is int and 0 < value < 10**11 else None
-
-
-class FeishuMeetingObserver:
+class FeishuMeetingObserver(VcPresence):
     def __init__(self, store, auth, *, base_url=BASE_URL, timeout_s=10,
                  max_age_s=60, clock=time.time, opener=None, monotonic=time.monotonic):
-        self.store, self.auth = store, auth
-        self.base_url = base_url.rstrip('/')
-        self.timeout_s = timeout_s
+        super().__init__(auth, base_url=base_url, timeout_s=timeout_s, opener=opener)
+        self.store = store
         self.max_age_s = max_age_s
         self.clock = clock
         self.monotonic = monotonic
-        self._open = opener or request.build_opener(request.ProxyHandler({})).open
-        self._user_ids = {}
         self._lookup_denied = False
         self._lookup_denied_code = None
         self._notified_at = {}
         self._diagnostics = OrderedDict()
         self._diagnostic_lock = threading.Lock()
 
-    def _get(self, path, token, query=None, *, timeout_s=None):
-        url = self.base_url + path
-        if query:
-            url += '?' + parse.urlencode(query)
-        req = request.Request(url, headers={
-            'Authorization': 'Bearer ' + token, 'Accept': 'application/json'})
-        try:
-            with self._open(req, timeout=self.timeout_s if timeout_s is None
-                            else min(self.timeout_s, timeout_s)) as response:
-                raw = response.read(MAX_BODY + 1)
-        except error.HTTPError as exc:
-            try:
-                raw = exc.read(MAX_BODY + 1)
-                result = json.loads(raw) if len(raw) <= MAX_BODY else {}
-            except (ValueError, OSError):
-                result = {}
-            raise ObservationUnavailable(result.get('code') if isinstance(result, dict)
-                                         else None, endpoint=path,
-                                         http_status=exc.code) from None
-        except (error.URLError, TimeoutError, OSError) as exc:
-            raise ObservationUnavailable(reason='transport_error', endpoint=path,
-                                         error_type=type(exc).__name__) from None
-        try:
-            result = json.loads(raw) if len(raw) <= MAX_BODY else {}
-        except (ValueError, UnicodeDecodeError):
-            raise ObservationUnavailable(reason='invalid_response', endpoint=path) from None
-        if not isinstance(result, dict) or result.get('code') != 0:
-            raise ObservationUnavailable(result.get('code') if isinstance(result, dict) else None,
-                                         endpoint=path)
-        data = result.get('data')
-        if not isinstance(data, dict):
-            raise ObservationUnavailable(reason='invalid_response', endpoint=path)
-        return data
-
-    def _ids(self, owner, token):
-        if owner not in self._user_ids:
-            data = self._get('/authen/v1/user_info', token)
-            ids = {data[key] for key in ('open_id', 'user_id', 'union_id')
-                   if isinstance(data.get(key), str) and data[key]}
-            if owner not in ids:
-                raise ObservationUnavailable(reason='token_owner_mismatch',
-                                             endpoint='/authen/v1/user_info')
-            self._user_ids[owner] = ids
-        return self._user_ids[owner]
-
-    def _active_meetings(self, token, diagnostic):
-        data = self._get('/vc/v1/bots/user_active_meeting', token)
-        meetings = data.get('meetings')
-        if not isinstance(meetings, list):
-            raise ObservationUnavailable(reason='invalid_active_meetings',
-                                         endpoint='/vc/v1/bots/user_active_meeting')
-        diagnostic['active_meeting_count'] = len(meetings)
-        result = {}
-        for item in meetings:
-            if (not isinstance(item, dict) or not item.get('meeting_id')
-                    or not str(item.get('meeting_no', '')).isdigit()):
-                raise ObservationUnavailable(reason='invalid_active_meetings',
-                                             endpoint='/vc/v1/bots/user_active_meeting')
-            identifier = str(item['meeting_id'])
-            result[identifier] = {'meeting_id': identifier,
-                'meeting_no': str(item['meeting_no']),
-                'title': str(item.get('meeting_title') or item.get('topic') or '')[:120]}
-        return list(result.values())
 
     def _resolve(self, meeting_no, token, diagnostic, active=None):
         if not self._lookup_denied:
@@ -152,14 +66,6 @@ class FeishuMeetingObserver:
         active = self._active_meetings(token, diagnostic) if active is None else active
         return [item['meeting_id'] for item in active if item['meeting_no'] == meeting_no]
 
-    def _details(self, meeting_id, token, *, timeout_s=None):
-        data = self._get('/vc/v1/meetings/' + parse.quote(meeting_id, safe=''),
-                         token, {'with_participants': 'true'}, timeout_s=timeout_s)
-        meeting = data.get('meeting')
-        if not isinstance(meeting, dict):
-            raise ObservationUnavailable(reason='invalid_meeting_details',
-                                         endpoint='/vc/v1/meetings/' + str(meeting_id))
-        return meeting
 
     def _observe(self, session, token, now, diagnostic):
         owner = session['owner_open_id']
@@ -246,29 +152,6 @@ class FeishuMeetingObserver:
         presence = self._presence_evidence(meeting, owner_ids)
         return {**evidence, **presence, 'reason': presence['presence_reason']}
 
-    @staticmethod
-    def _presence_evidence(meeting, owner_ids):
-        people = meeting.get('participants')
-        evidence = {'owner_presence': 'unknown', 'participants_count': None,
-                    'owner_match_count': 0, 'owner_statuses': [], 'owner_status_types': []}
-        if not isinstance(people, list):
-            return {**evidence, 'presence_reason': 'participants_unavailable'}
-        matched = [person for person in people if isinstance(person, dict)
-                   and str(person.get('id')) in owner_ids]
-        evidence.update(participants_count=len(people), owner_match_count=len(matched),
-                        owner_statuses=[person.get('status') if type(person.get('status')) is int
-                                        else None for person in matched[:10]],
-                        owner_status_types=[type(person.get('status')).__name__
-                                            for person in matched[:10]])
-        if len(matched) != 1:
-            return {**evidence, 'presence_reason': 'owner_not_found' if not matched
-                    else 'owner_multiple_matches'}
-        status = matched[0].get('status')
-        presence = {2: 'present', 4: 'left'}.get(
-            status if isinstance(status, int) else -1, 'unknown')
-        return {**evidence, 'owner_presence': presence,
-                'presence_reason': 'owner_present' if presence == 'present' else
-                'owner_left' if presence == 'left' else 'owner_status_unknown'}
 
     def observe(self, session):
         owner = session['owner_open_id']
