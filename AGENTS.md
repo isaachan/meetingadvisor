@@ -13,6 +13,10 @@
 - 每次 commit 前：对应模块 ruff/pyright/单测 + `bash scripts/test-smoke.sh`（smoke 本机目标 <20s）；push/PR/发版前运行完整 full integration；nightly 机器暂不启用；
 - 例外：若 commit 仅包含文档修改（不涉及代码），则无需运行测试;
 
+## 客户端变更约束
+
+- 若功能涉及客户端变更，不允许直接修改客户端代码；必须把所需的客户端修改写成文档（需求说明：变更点、接口约定、验收标准），由开发者转交给客户端团队/Agent 处理。
+
 ## Prod 和官网环境只读约束
 
 - Prod（`10.112.238.232`，`meetingadvisor-admin.nioint.com`）和官网环境（`10.114.64.190`，`meetingadvisor.nioint.com`）均为只读。无论直接在服务器上工作，还是从本地远程访问，都只做诊断，不做修复。
