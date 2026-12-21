@@ -12,9 +12,10 @@ from uuid import NAMESPACE_URL, uuid5
 
 from .errors import StateError, StorageError
 from .control import SCHEMA as CONTROL_SCHEMA
+from .auto_online_store import SCHEMA as AUTO_ONLINE_SCHEMA
 from .models import JobState, ReplyState
 
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 
 SESSION_MODE_INDEXES = (
     'CREATE UNIQUE INDEX sessions_instance ON sessions(meeting_instance_key) '
@@ -42,6 +43,7 @@ SCHEMA = (
         event_calendar_id TEXT NOT NULL, event_id TEXT NOT NULL,
         meeting_instance_key TEXT NOT NULL,
         is_supervisor_session INTEGER NOT NULL DEFAULT 0 CHECK (is_supervisor_session IN (0,1)),
+        activation TEXT NOT NULL DEFAULT 'manual' CHECK (activation IN ('manual','auto')),
         phase TEXT NOT NULL DEFAULT 'running', stream_token TEXT NOT NULL,
         organizer_open_id TEXT NOT NULL DEFAULT '',
         generation INTEGER NOT NULL DEFAULT 0, decided_generation INTEGER NOT NULL DEFAULT 0,
@@ -122,6 +124,7 @@ SCHEMA = (
 )
 
 SCHEMA += CONTROL_SCHEMA
+SCHEMA += AUTO_ONLINE_SCHEMA
 
 SESSION_PHASES = ('waiting', 'running', 'paused', 'draining', 'ended')
 SESSION_TRANSITIONS = {('waiting', 'running'), ('waiting', 'draining'),

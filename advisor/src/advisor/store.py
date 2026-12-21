@@ -16,6 +16,7 @@ from types import EllipsisType
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from .errors import StateError, StorageError
+from .auto_online_store import AutoOnlineStore, SCHEMA as AUTO_ONLINE_SCHEMA
 from .meeting_identity import binding_conflicts
 from .identity import IdentityStore
 from .control import SCHEMA as CONTROL_SCHEMA, emit, record_effect, session_event
@@ -283,6 +284,15 @@ def _upgrade_v16_to_v17(db) -> None:
         db.execute(statement)
 
 
+def _upgrade_v17_to_v18(db) -> None:
+    if 'activation' not in _columns(db, 'sessions'):
+        db.execute("ALTER TABLE sessions ADD COLUMN activation TEXT NOT NULL DEFAULT 'manual' "
+                   "CHECK (activation IN ('manual','auto'))")
+    for statement in AUTO_ONLINE_SCHEMA:
+        db.execute(statement.replace('CREATE TABLE ', 'CREATE TABLE IF NOT EXISTS ', 1)
+                   .replace('CREATE INDEX ', 'CREATE INDEX IF NOT EXISTS ', 1))
+
+
 MIGRATIONS = (
     (3, _upgrade_v3_to_v4),
     (4, _upgrade_v4_to_v5),
@@ -298,6 +308,7 @@ MIGRATIONS = (
     (14, _upgrade_v14_to_v15),
     (15, _upgrade_v15_to_v16),
     (16, _upgrade_v16_to_v17),
+    (17, _upgrade_v17_to_v18),
 )
 
 
@@ -365,6 +376,8 @@ class SessionStore:
         self.outbox = ReplyOutboxRepository(self._db, _noop_fault)
         self.subscriptions = SubscriptionRepository(self._db, _noop_fault)
         self.claims = ClaimsRepository(self._db)
+        self.auto_online = AutoOnlineStore(self._db, lock=self._lock,
+                                          unit_of_work=self.unit_of_work)
         try:
             upgrade_schema(database)
             require_schema(self._db)

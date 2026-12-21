@@ -1,6 +1,6 @@
 # 自动上线（手动 / 自动双模式）PRD
 
-> 2026-12-21，T77。状态：方案已定（决策见 §3），代码待实现。
+> 2026-12-21，T77。状态：实施中（决策见 §3，进度见 §8）；真实会议取证及上线验收待完成。
 > 现有冻结契约（[STATE_MACHINES v2.4](../STATE_MACHINES.md)、[CONTRACT_ADVISOR_API](../contracts/CONTRACT_ADVISOR_API.md)）仍是运行基线，本文列出的契约变更随 T77.9 落地。
 
 ## 1. 背景
@@ -241,7 +241,7 @@ CREATE INDEX auto_online_audit_meeting ON auto_online_audit(open_id, vc_meeting_
 | # | 任务 | 完成标准 |
 |---|---|---|
 | T77.0 | P0 取证（§10） | 结论回写本文 §10 |
-| T77.1 | 数据模型 | schema v18、偏好读写、审计写入与判定记录重建；模式、未结束会话及历史门禁与写入同事务 |
+| T77.1 | 数据模型（已完成） | schema v18 增量迁移、默认手动、偏好与审计持久化、判定记录重建、历史门禁查询；模式切换在事务内检查所有未结束会话。建会事务接入见 T77.3 |
 | T77.2 | `VcPresence` 抽取 | observer 与 watcher 共用；收编 `calendar.py` 的 VC 解析；发现准入按 D6；多设备生命周期保留 §7.1 known issue |
 | T77.3 | 内部自动建会与重新上线入口 | watcher 与 `restart_auto` 共用分类、在会证明、准入、绑定和直接 `running` 的建会流程；重开仅豁免历史门禁，保留操作幂等；所有建会入口与模式切换执行原子门禁 |
 | T77.4 | `AutoOnlineWatcher` | 调度三层节奏、分类（缓存 + 实时）、门禁、退避、重启恢复；假 VC/假日历下的单测 |

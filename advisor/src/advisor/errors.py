@@ -28,7 +28,11 @@ STATE_ERROR_STATUS = {
     'subscription_not_supported': (409, 'subscription_not_supported'),
     'instance_draining': (409, 'instance_draining'),
     'instance_ended': (409, 'instance_ended'),
-    'claim_conflict': (409, 'claim_conflict')}
+    'claim_conflict': (409, 'claim_conflict'),
+    'auto_mode_required': (409, 'auto_mode_required'),
+    'manual_mode_required': (409, 'manual_mode_required'),
+    'mode_change_blocked': (409, 'mode_change_blocked'),
+    'auto_already_activated': (409, 'auto_already_activated')}
 
 
 def state_error(exc: StateError) -> 'ApiError':

@@ -23,7 +23,7 @@ FINAL_COLUMNS = {
     'sessions': {'meeting_instance_key', 'organizer_open_id', 'last_audio_at',
                  'drain_deadline_at', 'owner_presence', 'observed_at',
                  'vc_meeting_id', 'drain_diagnostics', 'is_supervisor_session',
-                 'activated_at', 'waiting_deadline_at', 'binding_mismatch'},
+                 'activated_at', 'waiting_deadline_at', 'binding_mismatch', 'activation'},
     'jobs': {'timings'},
     'outbox': {'delivery_deadline_at'},
     'subscriptions': {'approval_deadline_at', 'closed_by'},
@@ -31,7 +31,7 @@ FINAL_COLUMNS = {
     'idempotency': {'fingerprint'},
 }
 FINAL_TABLES = {'app_config', 'session_claims', 'supervisor_grants',
-                'bot_operations', 'bot_notifications'}
+                'bot_operations', 'bot_notifications', 'user_preferences', 'auto_online_audit'}
 PARTIAL_INDEXES = ('sessions_instance', 'sessions_vc_meeting')
 
 
