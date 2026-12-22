@@ -1,6 +1,6 @@
 # 桌面通知流 · 服务端方案
 
-> 2026-12-22，T81。状态：待评审。配套客户端需求文档：[CLIENT.md](CLIENT.md)（转交客户端团队）。
+> 2026-12-22，T81。状态：服务端已实现并通过测试（T81.1–T81.3），待发布；配套客户端需求文档：[CLIENT.md](CLIENT.md)（待转交客户端团队实现）。
 > 目标契约：CONTRACT_ADVISOR_API v2.26 §8.7（additive）；不改动 bot、状态机、outbox 投递语义与任何既有字段。
 
 ## 1. 背景与目标
@@ -146,7 +146,10 @@
 8. `text` 渲染：各类 kind 文案固定样例；reply Markdown 降级样例；4000 字符截断。
 9. 红线：响应不含 `u-x`/`access_token`/`refresh_token`/stream token。
 
-集成（`integrations/`）：新增一个轻量 e2e（可复用 `test_bed` stub）：建会→模型产出 reply→owner device 拉取能看到 reply 且 `popup=true`；自动模式创建会话→`auto_online.created` 可见；订阅者 device 拉取为空。纳入 smoke（`bash scripts/test-smoke.sh` 本机 <20s）。
+集成（`integrations/`）：
+- `test_desktop_notifications.py`：建会→模型产出 reply→owner device 拉取看到 reply 且 `popup=true`；`limit` 截断；另一用户 device 不可见；游标后拉取看到 `session.ended`（`popup=true`）。
+- `test_smoke.py`：黄金路径中同时断言 owner device 的 reply 与 `session.ended` 可见且 `popup=true`。
+- 自动模式 `auto_online.created` 的类别/`popup` 规则由单测覆盖（`test_bed` 使用 `--calendar-stub`，不启动 watcher）。
 
 ## 7. 任务拆分
 
@@ -155,7 +158,7 @@
 | T81.1 | 更新 `CONTRACT_ADVISOR_API` v2.26 §8.7（含 §8.5 端点清单与版本日志），确定响应字段与 `popup`/游标语义。 |
 | T81.2 | 实现 `desktop_feed.py`（查询/游标/渲染/popup）+ `SessionStore` 只读方法 + `api.py` 路由与 quiet 路径。 |
 | T81.3 | 单测 + 集成 e2e + smoke 验证；ruff/pyright。 |
-| T81.4 | 本文档与 CLIENT.md 交付客户端团队；发布说明与部署检查（无迁移、无新配置）。 |
+| T81.4 | 本文档与 CLIENT.md 交付客户端团队；发布说明与部署检查（无迁移、无新配置）。服务端文档已收尾；客户端接入待客户端团队实现。 |
 
 ## 8. 发布与回滚
 
