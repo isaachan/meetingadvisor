@@ -111,7 +111,7 @@ chmod 600 scripts/prod.env
 
 ```bash
 scripts/prod-up.sh                 # 首次部署或停机后更新
-scripts/prod-down.sh               # 有 recording/draining 会话时拒绝停机
+scripts/prod-down.sh               # 有未结束会话（waiting/running/paused/draining）时拒绝停机
 scripts/prod-down.sh --drain       # 结束会话并等待排空，默认最多 300 秒
 scripts/prod-down.sh --drain --timeout 600
 ```

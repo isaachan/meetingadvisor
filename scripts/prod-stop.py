@@ -19,8 +19,7 @@ def api(path, method='GET'):
 
 
 def active():
-    return [s for s in api('/admin/sessions')['sessions']
-            if s['phase'] in ('recording', 'draining')]
+    return [s for s in api('/admin/sessions')['sessions'] if s.get('phase') != 'ended']
 
 
 def systemctl(*args, check=True):

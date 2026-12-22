@@ -76,7 +76,7 @@ export MODELSIGHT_API_KEY='<key>'
 本 runbook 依赖 `llm-gateway` ≥ 0.1.1（`--opencode-model` 从 `prod.env` 透传、`--opencode-provider-config`）。若 prod 仍是旧版本，需按 [DEPLOYMENT](DEPLOYMENT.md) §7.2 正常发布：
 
 ```bash
-scripts/prod-down.sh            # 有 recording/draining 会话时先 --drain
+scripts/prod-down.sh            # 有未结束会话（waiting/running/paused/draining）时先 --drain
 git pull                        # 工作区须干净
 scripts/prod-up.sh              # 重装 venv、重写 systemd/nginx、自检
 ```
