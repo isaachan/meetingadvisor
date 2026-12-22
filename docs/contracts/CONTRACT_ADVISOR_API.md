@@ -1,3 +1,5 @@
+> **v2.26（2026-12-22，T81）**：新增 §8.7 桌面通知流 `GET /gui/notifications`（Bearer device_token，additive）：从 `outbox` reply 事实行与 `bot_notifications` 动态投影 owner 自己的通知，服务端统一渲染纯文本，游标分页 + 60s 过期不弹 / 10 分钟保留窗口。仅 owner 设备；旧客户端忽略新端点。详见 [desktop-notify/SERVER](../plans/desktop-notify/SERVER.md)。
+
 > **v2.25（2026-12-21，T77）**：新增互斥手动/自动激活模式及 §14 自动上线控制面。会话来源 `activation=manual|auto`，GUI/owner 状态/Admin 响应追加该字段；自动建会（含显式重开）须先证明在会并绑定目标 VC，直接 `running`。有未结束会话禁止修改模式；自动模式禁用全部 supervisor 用户能力。默认手动，历史数据回填 manual；schema v18。客户端自动会话支持本机在会时退避重连及本地提示，多设备限制见 T77 known issue。
 
 > **v2.24（2026-12-18，T75）**：日历 session 创建返回 phase=waiting、recorder_command_args=null、waiting_deadline_at（权威排期结束+30分钟）。可靠绑定目标会议后才 running；GET /gui/sessions 仅 running 返回采集参数。waiting 不接受新订阅，可取消、恢复与查询；错误/未知观测不激活。
@@ -391,7 +393,7 @@ T39：返回全部本人未结束会话，包含两种模式；新增 boolean `i
            "min_supported": "0.1.6"}}
 ```
 
-- HTTP 状态 `426 Upgrade Required`，响应体至少含 `error` 与 `min_supported`；适用于 `/gui/login/start`、`/gui/login/poll`、`/gui/sessions`、`/gui/logout`。
+- HTTP 状态 `426 Upgrade Required`，响应体至少含 `error` 与 `min_supported`；适用于 `/gui/login/start`、`/gui/login/poll`、`/gui/sessions`、`/gui/logout`、`/gui/notifications`。
 - ingest（CONTRACT_RECORDER_STREAM）不设版本门，`device_token` 不因版本门吊销；进行中的采集不中断。
 - 版本门自行回复并记录，不走通用 `ApiError` 路径。每个进程内按 `client_version` 去重：首次拒绝记一条 WARNING（路径、`client_version`、`min_supported`），之后降为 DEBUG，避免低版本客户端持续轮询刷屏。
 
@@ -403,6 +405,58 @@ T39：返回全部本人未结束会话，包含两种模式；新增 boolean `i
 | `/gui/sessions` 携流令牌过 HTTPS | 与 bot IM 下发命令同级 | 接受并记录（本表） |
 | device_token 无 TTL | 长期有效 | 手动退出/服务端清理即失效；公网前补 |
 | 版本头为客户端自报 | 可伪造以绕过强制 | 面向内部受信客户端，防呆不防篡改；公网前结合设备绑定/吊销 |
+
+### 8.7 `GET /gui/notifications` —— 桌面通知流（v2.26，Bearer）
+
+服务 owner 的桌面客户端在会议中展示模型 reply 与关键状态通知；飞书 bot 消息仍是持久记录。只读、尽力展示（无 ack/重投状态机），旧客户端无感。
+
+请求头 `Authorization: Bearer dt-…`、`X-Client-Version: X.Y.Z`。查询参数：
+
+- `after`（可选）：上次响应最后一条的 `cursor` 原值（不透明字符串）；缺省为首次拉取。格式非法 → 400 `bad_message`。
+- `limit`（可选）：1–100 整数，默认 50；非法/越界 → 400 `bad_message`。
+
+→ 200：
+
+```json
+{"notifications": [
+  {"id": "8f0c…", "kind": "reply", "category": "reply",
+   "title": "周会", "meeting_no": "123456789", "session_id": "s-3f9c",
+   "text": "建议先确认预算口径，再补充 Q3 数据。",
+   "created_at": 1766380000.123, "popup": true,
+   "cursor": "1766380000123000000:8f0c…"}
+ ],
+ "next_cursor": "1766380000123000000:8f0c…"}
+```
+
+响应字段：
+
+- `id`：事件唯一 id（`bot_notifications.uuid` 或 reply 的 `outbox.uuid`）；客户端按此去重。
+- `kind`：`reply`、`session.waiting|running|paused|draining|ended`、`auto_online.created|switched|switch_failed`、`authorization.notice`、`session.binding_mismatch`、`subscription.requested|approved|denied|owner_revoked|expired`、`operation.succeeded|failed|authorization_required`。
+- `category`：`reply | status | notice | subscription | operation`。映射：`reply`→reply；`session.*`（含 `session.binding_mismatch`）→status；`auto_online.*`、`authorization.notice`→notice；`subscription.*`→subscription；`operation.*`→operation。
+- `title` / `meeting_no` / `session_id`：关联会议信息，可空。
+- `text`：服务端渲染后的最终显示纯文本（保留换行）；reply 的 restricted Markdown 由服务端降级为纯文本；超过 4000 字符截断并加 `…`。客户端原样展示，不做 Markdown 解析或文案拼接。
+- `created_at`：事件产生 Unix 秒（浮点）。
+- `popup`：服务端判断的可弹窗标志（见下）；客户端仍可叠加本地“暂停弹出”开关。
+- `cursor`：该事件的不透明游标；`next_cursor` 为本页最后一条的游标，空结果回显请求的 `after`（首次为空则 `null`）。
+
+投影来源与过滤：
+
+- reply：`outbox` 中 `kind='reply' AND channel='local'` 且会话 `owner_open_id` 等于设备 open_id 的行；`id=outbox.uuid`，`created_at=created_ns/1e9`。
+- 通知：`bot_notifications` 中 `recipient` 等于设备 open_id、`state != 'cancelled'`，且 `session_id IS NULL` 或对应会话 `owner_open_id` 等于该 open_id。天然排除发给订阅者的通知。
+- 合并后按 `(created_at_ns, id)` 升序，`after` 之后严格更大；保证分页不重不漏。
+
+时效与 `popup`：
+
+- 首次（无 `after`）：只返回 `created_at >= now - 60s`。
+- 带 `after`：只返回 `created_at >= now - 600s` 且大于游标的事件；更早事件丢弃（不返回）。
+- `popup`：`reply` 为 `(会话当前 phase == 'running') AND (age <= 60s)`；`session.*`（含 `session.binding_mismatch`）、`auto_online.*`、`authorization.notice` 为 `(age <= 60s)`；`subscription.*`、`operation.*` 恒为 `false`。
+- 超过 60s 的事件仍可返回（`popup=false`）供客户端静默进历史；对应会话已结束不影响返回。
+
+日志与安全：
+
+- 与 `/gui/sessions` 同级受信 HTTPS + device_token 边界；本节专属错误码不进 §1.1 总表（401 `bad_token`、400 `bad_message`、426 `upgrade_required`）。
+- 响应不得含任何用户 OAuth 凭据或流令牌。
+- 端点加入 quiet 日志路径（不逐次 INFO，避免 5–10s 轮询噪声）。
 
 ## 9. 运维面（v1.3，admin-site ↔ advisor）
 
@@ -520,7 +574,7 @@ T39：返回全部本人未结束会话，包含两种模式；新增 boolean `i
 
 ## 10. 版本
 
-API v1（响应体保留 `"api": 1` 字段位，首版不强制）；v1.1 NSDP 门；v1.2 GUI 面（§8）；v1.3 运维面（§9）；v1.4 §9.1 身份目录与订阅列表（依赖 CONTRACT_AUTH v1.3）；**v2.0（2026-11-16）状态机 v2**：phase 更名/新增 `paused`、实例唯一建会、单人单占位、订阅新状态与重申/撤回、§9.3/§9.4 supervisor 名单面、GUI §8.3 paused 展示；v2.1（2026-11-17）§9.4 bare login 优先按飞书 `user_id`（CONTRACT_AUTH v1.7）解析，email 兜底保留；**v2.2（2026-11-17）§9.5 运行时配置面：`idle_timeout_s` 运维可配（仅新会话生效）**（additive）；**v2.3（2026-11-18）§9.6 会话文字记录导出面：`GET /admin/sessions/{id}/transcript`（human STT final + LLM 回答，additive）**；**v2.4（2026-11-18）§2/§3.0 循环日程 occurrence 解析：RRULE 本地展开、同系列归并、实例 id `<uid>_<start>` 绑定（additive，响应结构不变）**；**v2.5（2026-11-18）§2 小C 邀请名单按场经 attendees 接口拉取（additive）**；**v2.6（2026-11-19）§2 邀请名单扩展为直接参与人 ∪ 受邀群组成员（chat_members 按场展开，additive）**；**v2.7（2026-11-19）§9.7 会话任务耗时导出面：`GET /admin/sessions/{id}/timings`（gateway 阶段 + advisor 衔接点，additive）**；**v2.8–v2.11（2026-11-20 ~ 2026-11-25）订阅展示/通知补充、NSDP 取数路径移除、实例唯一性改为仅约束未结束会话**；**v2.12（2026-11-29）§2 即时会议（无日历事件）兜底、`meeting_kind`、`not_in_meeting`（additive）**；**v2.14（2026-12-04）§12 官网公开统计 `GET /public-stats`（additive）**；**v2.15（2026-12-04）§8.5 客户端版本门：`X-Client-Version` + `min_supported` → 426 `upgrade_required`（additive）**。不兼容变更递增版本号并同步 bot/advisor/gui/admin-site 侧实现、测试与 `integrations/` 用例；v2.0 为同仓整体切换（单机 `local-up` 一次拉起全部节点），无 v1/v2 双轨窗口。
+API v1（响应体保留 `"api": 1` 字段位，首版不强制）；v1.1 NSDP 门；v1.2 GUI 面（§8）；v1.3 运维面（§9）；v1.4 §9.1 身份目录与订阅列表（依赖 CONTRACT_AUTH v1.3）；**v2.0（2026-11-16）状态机 v2**：phase 更名/新增 `paused`、实例唯一建会、单人单占位、订阅新状态与重申/撤回、§9.3/§9.4 supervisor 名单面、GUI §8.3 paused 展示；v2.1（2026-11-17）§9.4 bare login 优先按飞书 `user_id`（CONTRACT_AUTH v1.7）解析，email 兜底保留；**v2.2（2026-11-17）§9.5 运行时配置面：`idle_timeout_s` 运维可配（仅新会话生效）**（additive）；**v2.3（2026-11-18）§9.6 会话文字记录导出面：`GET /admin/sessions/{id}/transcript`（human STT final + LLM 回答，additive）**；**v2.4（2026-11-18）§2/§3.0 循环日程 occurrence 解析：RRULE 本地展开、同系列归并、实例 id `<uid>_<start>` 绑定（additive，响应结构不变）**；**v2.5（2026-11-18）§2 小C 邀请名单按场经 attendees 接口拉取（additive）**；**v2.6（2026-11-19）§2 邀请名单扩展为直接参与人 ∪ 受邀群组成员（chat_members 按场展开，additive）**；**v2.7（2026-11-19）§9.7 会话任务耗时导出面：`GET /admin/sessions/{id}/timings`（gateway 阶段 + advisor 衔接点，additive）**；**v2.8–v2.11（2026-11-20 ~ 2026-11-25）订阅展示/通知补充、NSDP 取数路径移除、实例唯一性改为仅约束未结束会话**；**v2.12（2026-11-29）§2 即时会议（无日历事件）兜底、`meeting_kind`、`not_in_meeting`（additive）**；**v2.14（2026-12-04）§12 官网公开统计 `GET /public-stats`（additive）**；**v2.15（2026-12-04）§8.5 客户端版本门：`X-Client-Version` + `min_supported` → 426 `upgrade_required`（additive）**；**v2.26（2026-12-22）§8.7 桌面通知流 `GET /gui/notifications`（additive）**。不兼容变更递增版本号并同步 bot/advisor/gui/admin-site 侧实现、测试与 `integrations/` 用例；v2.0 为同仓整体切换（单机 `local-up` 一次拉起全部节点），无 v1/v2 双轨窗口。
 
 
 ## 11. Bot 对话控制面（v2.13，2026-11-30）
