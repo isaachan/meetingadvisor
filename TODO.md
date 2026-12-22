@@ -2,6 +2,8 @@
 
 本文件保留未完成任务；已勾选任务见 [2026-12-18 历史归档](docs/HISTORICAL_TODO_2026_12_18.md)。原任务编号保持不变，新增任务从 T77 起继续编号。
 
+- [x] **T80 · 自动模式会议列表误显示「你不是组织者」**（2026-12-22 立项并修复）：Bot 会议列表把所有组织者行都附上 watcher 的全局 reason，导致未开始的本人会议出现「你是组织者 / 自动模式：你不是组织者」矛盾。修复：未开始行显示「会议还未开始，开始后将自动上线」；仅进行中行显示 watcher 原因；已结束行不显示自动模式原因；`not_organizer`/`not_host` 改为中性文案「未确认你是本场会议的组织者／即时会议的主持人」，手动入口同步。
+
 - [x] **T79 · 官网去掉「飞书会议 AI 助理」字样，统一为「会参谋」**（2026-12-22 立项并完成）：`official-site/index.html` 共 3 处——首屏 eyebrow 改为 `Meeting Adviser / 会参谋`；meta description 改为复用首屏文案「会参谋结合实时讨论与会议材料，在需要时把建议送到你的飞书私聊。」（字面替换会变成「会参谋是会参谋」）；页脚 `<small>` 标语删除（品牌名已是「会参谋」，避免相邻重复），并清理随之失效的 `.footer small` 两条样式。**生效前提**：需发布到官网机后才生效，本次仅改仓库。
 
 - [x] **T78 · prod-stop 活跃会话判定沿用 v1 phase，停机保护失效**（2026-12-22 立项并修复）：`scripts/prod-stop.py` 以 `phase in ('recording','draining')` 判活跃，但状态机 v2 已将 `recording` 更名 `running` 并新增 `waiting/paused`（`advisor/src/advisor/persistence.py` 的 `SESSION_PHASES`），导致不带 `--drain` 时 `waiting/running/paused` 会话不触发拒绝、带 `--drain` 时排空循环直接跳过便停服务、停机前「新会话出现」复查同样失效，会打断进行中的会议；夹具仍用旧 phase 致 `scripts/test_prod_stop.py` 假绿。修复：改为仅 `ended` 视为非活跃（fail-closed，未知/缺失 phase 一律算活跃），夹具改用 v2 phase 并补齐拒绝/排空/ended 不阻塞/停机期新会话/未知 phase 用例，同步 `docs/DEPLOYMENT.md`、`docs/PROD_MODEL_SWITCH.md` 的停机说明。**生效前提**：`prod-down.sh` 直接执行仓库内脚本，prod 机 `git pull` 后新脚本才生效；在此之前停机前须人工确认无活跃会话。

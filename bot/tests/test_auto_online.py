@@ -57,10 +57,32 @@ class AutomaticBotTests(unittest.TestCase):
     def test_auto_list_explains_reason_and_only_offers_restart(self):
         self.enable()
         self.advisor.meetings[0].update(can_restart=True, vc_meeting_id='vc-1',
+                                       start_ts=10, end_ts=200,
                                        auto_reason='auto_already_activated')
         card, _ = self.bot._meetings({'actor': 'owner'}, {})
         self.assertEqual([a['action'] for a in card['items'][0]['actions']], ['restart_auto'])
+        self.assertIn('本场已结束自动会话', card['items'][0]['text'])
         self.assertNotIn('join', [a['action'] for i in card['items'] for a in i['actions']])
+
+    def test_auto_list_does_not_borrow_reason_for_upcoming_meeting(self):
+        self.enable()
+        self.advisor.meetings[0].update(auto_reason='not_organizer')
+        card, _ = self.bot._meetings({'actor': 'owner'}, {})
+        text = card['items'][0]['text']
+        self.assertIn('自动模式：会议还未开始，开始后将自动上线', text)
+        self.assertNotIn('未确认你是本场会议的组织者', text)
+
+    def test_auto_list_shows_reason_only_while_meeting_is_in_progress(self):
+        self.enable()
+        self.advisor.meetings[0].update(start_ts=10, end_ts=200, auto_reason='not_organizer')
+        card, _ = self.bot._meetings({'actor': 'owner'}, {})
+        self.assertIn('自动模式：未确认你是本场会议的组织者', card['items'][0]['text'])
+
+    def test_auto_list_omits_reason_for_ended_meeting(self):
+        self.enable()
+        self.advisor.meetings[0].update(start_ts=10, end_ts=50, auto_reason='not_organizer')
+        card, _ = self.bot._meetings({'actor': 'owner'}, {})
+        self.assertNotIn('自动模式', card['items'][0]['text'])
 
     def test_status_and_notices_include_reasons_and_stop_consequence(self):
         self.enable()

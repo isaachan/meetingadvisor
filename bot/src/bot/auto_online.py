@@ -4,6 +4,7 @@ from .render import escape_md, meeting_header
 
 WRITES = {'set_auto_mode', 'restart_auto', 'switch_manual_join'}
 STOP_CONFIRM_TEXT = '将停止会参谋，订阅者不再收到回答。本场不会再自动上线，可在状态卡中选择「重新上线」。'
+UPCOMING_TEXT = '会议还未开始，开始后将自动上线'
 REASONS = {
     'running': '已自动上线', 'session_active': '已有会参谋会话，请查看当前状态',
     'client_offline': '客户端离线，请打开 MeetingAdvisor 客户端',
@@ -11,7 +12,8 @@ REASONS = {
     'authorization_required': '需重新授权，请打开授权中心',
     'manual_mode': '当前为手动模式', 'discovering': '正在查找你参加的会议',
     'not_in_meeting': '尚未发现正在参加的会议',
-    'not_host': '你不是主持人', 'not_organizer': '你不是组织者',
+    'not_host': '未确认你是本场即时会议的主持人',
+    'not_organizer': '未确认你是本场会议的组织者',
     'meeting_too_large': '会议规模过大，暂不支持',
     'meeting_ambiguous': '候选不唯一，暂不上线',
     'outside_window': '尚未进入本场允许上线的时间窗口',

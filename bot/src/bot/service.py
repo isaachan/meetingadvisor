@@ -71,7 +71,7 @@ ERRORS = {
     "meeting_ambiguous": "该会议号对应多个场次，请刷新列表并选择目标场次。",
     "stale_card": "会议场次或服务状态已经变化，请刷新后重新选择。",
     "outside_window": "请在会议【开始时间前30分钟】内开启会参谋；即时会议请先进入飞书会议。",
-    "not_organizer": "你不是这场会议的组织者或主持人。",
+    "not_organizer": "未确认你是本场会议的组织者或主持人。",
     "not_supervisor": "你尚未获授权使用 Supervisor 模式，请联系管理员。",
     "subscription_not_supported": "Supervisor 会话不支持订阅，请订阅正常会议会话。",
     "not_owner": "只有这场会参谋会议的负责人可以操作。",
@@ -617,6 +617,7 @@ class BotService:
         page = max(0, int(args.get("page", 0)))
         selected = rows[page * 5 : (page + 1) * 5]
         items, targets = [], []
+        now = self.clock()
         for row in selected:
             arguments = {"meeting_no": row["meeting_no"]}
             if row.get("instance_key"):
@@ -648,7 +649,10 @@ class BotService:
                 if result.get('auto_online'):
                     allowed = ['restart_auto'] if row.get('can_restart') else []
                     item_arguments['restart_auto'] = {**arguments, 'vc_meeting_id': row.get('vc_meeting_id')}
-                    phase_note = '\n自动模式：' + auto_online.reason_text(row.get('auto_reason'))
+                    if row['start_ts'] > now:
+                        phase_note = '\n自动模式：' + auto_online.UPCOMING_TEXT
+                    elif row['end_ts'] >= now:
+                        phase_note = '\n自动模式：' + auto_online.reason_text(row.get('auto_reason'))
                 else:
                     allowed = ["join"]
             elif "advisor_phase" not in row:
