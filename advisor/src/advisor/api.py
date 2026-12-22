@@ -16,6 +16,7 @@ from urllib import parse
 from .auth_client import AuthorizationRequired, AuthUnavailable
 from .auto_online import AutoOnlineWatcher, session_summary
 from .control_api import BotControlApi
+from . import desktop_feed
 from .errors import ApiError, CalendarError, StateError, StorageError, state_error
 from .gui_policy import GuiPolicy
 from .models import digest
@@ -750,6 +751,25 @@ class AdvisorApi:
         return {'user': {'open_id': device['open_id'], 'name': device['user_name'],
                          'email': device['user_email']}, 'sessions': items}
 
+    def gui_notifications(self, token, after=None, limit=None):
+        device = self.store.device(token, now=self.clock())
+        if device is None:
+            raise ApiError(401, 'bad_token', 'unknown device token')
+        try:
+            after_key = desktop_feed.parse_cursor(after)
+            page_limit = desktop_feed.parse_limit(limit)
+        except desktop_feed.CursorError as exc:
+            raise ApiError(400, 'bad_message', str(exc)) from None
+        now = self.clock()
+        window = (desktop_feed.FIRST_WINDOW_S
+                  if after is None else desktop_feed.RETENTION_S)
+        replies, notices = self.store.desktop_feed_rows(
+            device['open_id'], since_s=now - window)
+        items = desktop_feed.build_notifications(
+            replies, notices, after=after_key, limit=page_limit, now=now)
+        next_cursor = items[-1]['cursor'] if items else after
+        return {'notifications': items, 'next_cursor': next_cursor}
+
     def gui_logout(self, token):
         if self.store.device(token, now=self.clock()) is not None:
             self.store.drop_device(token)
@@ -822,6 +842,7 @@ def build_api_server(api: AdvisorApi, host='127.0.0.1', port=8380,
                 quiet = (self.command == 'GET'
                          and (path == '/healthz' or path == '/outbox/pending'
                               or path == '/gui/login/poll' or path == '/gui/sessions'
+                              or path == '/gui/notifications'
                               or path == '/admin/sessions'
                               or path == '/bot/operations/pending'
                               or path == '/bot/notifications/pending'))
@@ -846,6 +867,11 @@ def build_api_server(api: AdvisorApi, host='127.0.0.1', port=8380,
                 self._run(lambda: (api.gui_login_poll(device_code), False))
             elif parsed.path == '/gui/sessions':
                 self._run(lambda: (api.gui_sessions(self._bearer_token()), False))
+            elif parsed.path == '/gui/notifications':
+                after = query.get('after', [None])[0]
+                limit = query.get('limit', [None])[0]
+                self._run(lambda: (api.gui_notifications(
+                    self._bearer_token(), after=after, limit=limit), False))
             elif parsed.path == '/bot/operations/pending':
                 self._run(lambda: ({'operations': api.bot_control.control.pending_operations()}, False))
             elif parsed.path == '/bot/credentials':

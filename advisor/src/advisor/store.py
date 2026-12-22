@@ -1570,6 +1570,28 @@ class SessionStore:
         return {'request_no': request_no, 'state': settled['state']}
 
     @_locked
+    def desktop_feed_rows(self, open_id, *, since_s):
+        """Owner-scoped desktop notification sources (CONTRACT §8.7)."""
+        since_ns = int(since_s * 1_000_000_000)
+        replies = [dict(row) for row in self._db.execute(
+            '''SELECT o.uuid, o.session_id, o.content, o.created_ns,
+                      s.title, s.meeting_no, s.phase
+               FROM outbox o JOIN sessions s ON s.session_id = o.session_id
+               WHERE o.kind='reply' AND o.channel='local'
+                 AND s.owner_open_id=? AND o.created_ns>=?''',
+            (open_id, since_ns))]
+        notices = [dict(row) for row in self._db.execute(
+            '''SELECT n.uuid, n.session_id, n.kind, n.payload, n.created_at,
+                      s.title AS session_title, s.meeting_no AS session_meeting_no,
+                      s.phase AS session_phase
+               FROM bot_notifications n
+               LEFT JOIN sessions s ON s.session_id = n.session_id
+               WHERE n.recipient=? AND n.state!='cancelled' AND n.created_at>=?
+                 AND (n.session_id IS NULL OR s.owner_open_id=?)''',
+            (open_id, since_s, open_id))]
+        return replies, notices
+
+    @_locked
     def subscriptions_for_subscriber(self, subscriber_open_id):
         return self.subscriptions.for_subscriber(subscriber_open_id)
 
