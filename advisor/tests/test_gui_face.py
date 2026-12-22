@@ -289,6 +289,7 @@ class GuiVersionGateTests(GuiFaceBase):
             ('post', '/gui/login/start', None),
             ('get', '/gui/login/poll?device_code=dc-x', None),
             ('get', '/gui/sessions', 'dt-x'),
+            ('get', '/gui/notifications', 'dt-x'),
             ('post', '/gui/logout', 'dt-x'),
         ]
         for method, path, token in cases:

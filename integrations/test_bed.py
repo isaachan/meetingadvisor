@@ -13,7 +13,7 @@ import sys
 import tempfile
 import threading
 import time
-from urllib import request
+from urllib import parse, request
 from uuid import NAMESPACE_URL, uuid5
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -699,6 +699,21 @@ class TestBed:
                               headers={'Authorization': f'Bearer {device_token}'})
         with opener.open(req, timeout=10) as response:
             return json.loads(response.read())['sessions']
+
+    def gui_notifications(self, device_token, *, after=None, limit=None):
+        """Snapshot ``/gui/notifications`` (CONTRACT_ADVISOR_API §8.7)."""
+        query = {}
+        if after is not None:
+            query['after'] = after
+        if limit is not None:
+            query['limit'] = str(limit)
+        suffix = ('?' + parse.urlencode(query)) if query else ''
+        opener = request.build_opener(request.ProxyHandler({}))
+        req = request.Request(
+            f'http://127.0.0.1:{self.ports["api"]}/gui/notifications' + suffix,
+            method='GET', headers={'Authorization': f'Bearer {device_token}'})
+        with opener.open(req, timeout=10) as response:
+            return json.loads(response.read())
 
     def recorder_args(self, owner, meeting_no, *, device_token=None):
         """Fetch a live session's recorder args the way the GUI client does

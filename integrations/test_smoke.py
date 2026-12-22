@@ -122,6 +122,18 @@ class SmokeJourneyTests(unittest.TestCase):
         content = self.wait_value(delivered, deadline, 'decision delivered', session_id)
         self.assertTrue(content)
 
+        def desktop_reply():
+            for item in bed.gui_notifications(device_token)['notifications']:
+                if (item['kind'] == 'reply' and item['category'] == 'reply'
+                        and item['session_id'] == session_id and item['popup']):
+                    return item
+            return None
+
+        reply_item = self.wait_value(desktop_reply, deadline,
+                                     'desktop reply visible', session_id)
+        self.assertTrue(reply_item['text'])
+        self.assertEqual(reply_item['meeting_no'], MEETING_NO)
+
         status_card = bus.card_says(bed.service, OWNER, '状态', '当前状态',
                                     timeout=self.remaining(deadline))
         self.assertIsNotNone(status_card, f'no status card\n{self.diagnose(session_id)}')
@@ -148,6 +160,17 @@ class SmokeJourneyTests(unittest.TestCase):
                          if message_title(message) == '会参谋已停止'), None)
 
         self.assertIsNotNone(self.wait_value(end_receipt, deadline, 'end receipt', session_id))
+
+        def desktop_ended():
+            for item in bed.gui_notifications(device_token)['notifications']:
+                if (item['kind'] == 'session.ended' and item['session_id'] == session_id
+                        and item['popup']):
+                    return item
+            return None
+
+        ended_item = self.wait_value(desktop_ended, deadline,
+                                     'desktop end notice', session_id)
+        self.assertEqual(ended_item['category'], 'status')
 
         def gui_cleared():
             return not any(s['session_id'] == session_id
