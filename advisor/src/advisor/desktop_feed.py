@@ -156,7 +156,7 @@ def _auto_online_text(kind, payload, label):
         return f'已结束「{previous}」，{label}未能上线，请查看状态并重新上线或切换到手动模式。'
     if kind == 'auto_online.switched':
         return f'已结束「{previous}」，开始在{label}辅助。'
-    return f'已自动上线{label}，客户端连接后开始采集。'
+    return f'已自动上线{label}，客户端连接后开始服务。'
 
 
 def _binding_mismatch_text(payload, label):

@@ -77,7 +77,7 @@ def activation_notice(kind, payload):
         text = f'已结束「{escape_md(payload.get("previous_title", ""))}」，开始在 ' + text
     else:
         text = '已自动上线 ' + text
-    text += '\n客户端连接后开始采集，请查看客户端连接状态。'
+    text += '\n客户端连接后开始服务，请查看客户端连接状态。'
     return view('已自动上线' if kind == 'auto_online.created' else '已自动切换会议', text,
                 actions=[action('下线', 'end', {'session_id': payload['session_id']},
                                 danger=True, confirm_text=STOP_CONFIRM_TEXT), *navigation()[1:]])
